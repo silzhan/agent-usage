@@ -26,6 +26,7 @@ CCSWITCH_PY = os.path.join(BASE_DIR, "collect-ccswitch.py")
 SQLITE_PY = os.path.join(BASE_DIR, "collect-sqlite.py")
 ATOMCODE_PY = os.path.join(BASE_DIR, "collect-atomcode.py")
 DSH_PY = os.path.join(BASE_DIR, "collect-dsh.py")
+KIRO_PY = os.path.join(BASE_DIR, "collect-kiro.py")
 CACHE_PATH = os.path.join(BASE_DIR, "cache.json")
 # Sources hidden from the dashboard by request (2026-10-18): still collected,
 # just dropped from the payload. Delete a key to bring its tab back.
@@ -113,7 +114,8 @@ def get_usage(force=False):
         sdb, sdb_err = _run_collector(SQLITE_PY)     # ZCode / Qoder desktop SQLite
         acs, acs_err = _run_collector(ATOMCODE_PY)   # AtomCode session metadata
         dsh, dsh_err = _run_collector(DSH_PY)        # DSH zstd transcripts (via node)
-        errors = [e for e in (ccs_err, sdb_err, acs_err, dsh_err) if e]
+        kiro, kiro_err = _run_collector(KIRO_PY)     # kiro-cli session state (estimated tokens)
+        errors = [e for e in (ccs_err, sdb_err, acs_err, dsh_err, kiro_err) if e]
         roots = list(data.get("roots") or [])
         # dedup: drop transcript days already covered by cc-switch claude rollups
         ccs_claude_days = set()
@@ -130,6 +132,7 @@ def get_usage(force=False):
         roots += list(sdb.get("roots") or [])
         roots += list(acs.get("roots") or [])
         roots += list(dsh.get("roots") or [])
+        roots += list(kiro.get("roots") or [])
         roots = [r for r in roots if r.get("key") not in HIDDEN_SOURCE_KEYS]
         data["roots"] = roots
         data["modelNames"] = _model_names()

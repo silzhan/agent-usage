@@ -641,6 +641,9 @@ function render(){
       + '进行中的会话读 <id>.events（prompt 已含缓存）。日期优先用记录时间，其次 datalog 文件名，最后会话 updated_at。',
     'DSH：取 ~/.dsh/sessions 的 zstd 事件流（多帧拼接，需本机 Node 解压）；输入侧 = inputTokens + cacheReadTokens'
       + '（inputTokens 不含缓存），模型按该步之前最近的 request/context 事件归属。',
+    'Kiro CLI：取 ~/.kiro/sessions/cli 的会话状态；本地只有 credits（metering_usage），token 字段恒为 0，'
+      + '所以输入按每轮结束时的 context_usage_percentage × 上下文窗口推算（轮内从上一轮结束值线性增长），'
+      + '输出按 <id>.jsonl 里 assistant 内容字符 ×' + (DATA.conv || 0.32) + ' 估算；请求数为真实值。',
     'OpenCode / Gemini 仍照常采集，只是按需从页面隐藏（server.py 的 HIDDEN_SOURCE_KEYS）。',
     'Trae / Trae CN / TRAE SOLO CN 不在看板里：会话与 token 全在 SQLCipher 加密库，'
       + '明文存储（Local Storage / IndexedDB / state.vscdb）里一条消息都没有，无文本可估。',

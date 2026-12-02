@@ -1,6 +1,6 @@
 # agent-usage — AI CLI Token 用量看板
 
-多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH）的本地 token 用量统计与可视化。
+多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH、Kiro CLI）的本地 token 用量统计与可视化。
 OpenCode 与 Gemini 仍在采集，但按需在看板上隐藏（见下方 `HIDDEN_SOURCE_KEYS`）。
 
 Qoder CLI 较新的转录（2026-11 起）会写入真实 `usage`（`input_tokens` 已含缓存），本工具按 `message.id` 去重后直接采用；
@@ -101,7 +101,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 | `collect-sqlite.py` | 读取 SQLite 直存的来源（ZCode `~\.zcode\cli\db\db.sqlite`、Qoder 桌面端 `%APPDATA%\Qoder\...\local.db`），全部以 `mode=ro` 打开 |
 | `collect-atomcode.py` | 读取 AtomCode 会话元数据（`~\.atomcode\sessions\*\*.meta` 的 turn_stats 真实 token；按轮次落日期，见下方数据源说明） |
 | `collect-dsh.py` | 读取 DSH 会话事件日志（`~\.dsh\sessions\*\*\session*.jsonl.zstd`；内嵌 Node 脚本解 zstd，**需要 `node` 在 PATH 上**） |
-| `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述五个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
+| `collect-kiro.py` | 读取 kiro-cli 会话状态（`~\.kiro\sessions\cli\*.json`；本地无真实 token，按上下文百分比与字符数估算） |
+| `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述六个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
 | `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
 | `start.bat` | 双击启动：先开浏览器再拉起 `server.py`（浏览器地址写死 8765，传别的端口需自己改 URL） |
 | `cache.json` | 最近一次扫描结果缓存（自动生成） |
@@ -137,6 +138,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
   `inputTokens` 不含缓存命中（已逐条核对 7 轮会话），输入侧 = `inputTokens + cacheReadTokens`。事件时间 epoch 毫秒 UTC；
   模型取该步之前最近的 `request/context`（或 `request/header`）事件，中途换模型的会话按步归属。失败的 `assistant/attempt` 全零、跳过。
   旧版 `session.jsonl.zstd` 仅在会话没有 `.v4` 文件时才读，不会重复计数。
+- **Kiro CLI**（`~\.kiro\sessions\cli\<id>.json`）：**只能估算**，看板标「估算」。每个会话一份状态文件，逐轮记录真实的
+  `total_request_count`、`end_timestamp` 和 `context_usage_percentage`（上下文占窗口的百分比，含系统提示与工具定义），
+  但 `input_token_count` / `output_token_count` 在本机全部会话里恒为 0（2026-12 逐个核对），本地拿不到真实 token；
+  `metering_usage[]` 的 credit 是计费单位不是 token，不能可靠换算。估算口径：
+  输入侧 = 每轮请求数 × (上一轮结束上下文 + 本轮结束上下文) / 2，其中上下文 = `context_usage_percentage / 100 × context_window_tokens`
+  （首轮按本轮结束值，缺失百分比的轮次沿用最近一次已知值）；输出侧 = 同目录 `<id>.jsonl` 里本轮 `message_ids` 对应的
+  `AssistantMessage` 内容字符 × 0.32（thinking 不落盘，输出是下限）。请求数是真实值。模型取会话的
+  `rts_model_state.model_info`（只保留最新值，中途换模型的会话整段归到最后一个模型）；日期按每轮 `end_timestamp` 切 UTC 日。
 - **按需隐藏**：`server.py` 顶部的 `HIDDEN_SOURCE_KEYS = {"ccs-opencode", "ccs-gemini"}` 把 OpenCode / Gemini 两个标签页从 payload 里
   过滤掉（数据仍在采集，只是不显示，按模型视图也不会汇总它们）。想恢复某个标签页，删掉对应 key 即可。
 - **Trae 系（Trae / Trae CN / TRAE SOLO CN）：不支持**（2026-10-13 实测，三类存储全扫过）。
