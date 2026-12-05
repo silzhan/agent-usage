@@ -214,7 +214,7 @@ const COLOR_HEX = {
   intl:'#4f8ef7', cn:'#3ecf8e', cc:'#f7b84f',
   'ccs-claude':'#f28e3c', 'ccs-codex':'#b48ef7', 'ccs-gemini':'#5cc8e8', 'ccs-opencode':'#e85c8a',
   'codebuddy':'#d4e157', 'workbuddy':'#4ec9b0', 'cline':'#7986cb', 'cline-vsc':'#9fa8da', 'reasonix':'#a1887f',
-  'zcode':'#e5484d', 'qoder-ide':'#8fa1b3', 'atomcode':'#c678dd', 'dsh':'#5cb85c',
+  'zcode':'#e5484d', 'qoder-ide':'#8fa1b3', 'atomcode':'#c678dd', 'dsh':'#5cb85c', 'devin':'#2fb8a6',
   'm:unknown':'#8a919c'   // the unattributed bucket reads as gray, not as one more model
 };
 const PALETTE = ['#4f8ef7','#3ecf8e','#f7b84f','#b48ef7','#e85c8a','#5cc8e8','#9fef4f','#ef9f4f'];
@@ -291,6 +291,7 @@ function appOf(r){
   if (r.key === 'zcode') return 'ZCode';
   if (r.key === 'atomcode') return 'AtomCode';
   if (r.key === 'dsh') return 'DSH';
+  if (r.key === 'devin') return 'Devin';
   if (/claude/i.test(l)) return 'Claude Code';
   if (/codex/i.test(l))  return 'Codex';
   if (/gemini/i.test(l)) return 'Gemini';
@@ -641,6 +642,9 @@ function render(){
       + '进行中的会话读 <id>.events（prompt 已含缓存）。日期优先用记录时间，其次 datalog 文件名，最后会话 updated_at。',
     'DSH：取 ~/.dsh/sessions 的 zstd 事件流（多帧拼接，需本机 Node 解压）；输入侧 = inputTokens + cacheReadTokens'
       + '（inputTokens 不含缓存），模型按该步之前最近的 request/context 事件归属。',
+    'Devin CLI：取 %APPDATA%/devin/cli/sessions.db 的 message_nodes；每条 assistant 消息带真实 usage，'
+      + 'input_tokens 不含缓存，输入侧 = input_tokens + cache_read_tokens（等于转录的 prompt_tokens），'
+      + '按 message_id 去重（分支/子代理会重复存同一消息）。',
     'Kiro CLI：取 ~/.kiro/sessions/cli 的会话状态；本地只有 credits（metering_usage），token 字段恒为 0，'
       + '所以输入按每轮结束时的 context_usage_percentage × 上下文窗口推算（轮内从上一轮结束值线性增长），'
       + '输出按 <id>.jsonl 里 assistant 内容字符 ×' + (DATA.conv || 0.32) + ' 估算；请求数为真实值。',

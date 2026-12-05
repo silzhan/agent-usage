@@ -1,6 +1,6 @@
 # agent-usage — AI CLI Token 用量看板
 
-多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH、Kiro CLI）的本地 token 用量统计与可视化。
+多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH、Kiro CLI、Devin CLI）的本地 token 用量统计与可视化。
 OpenCode 与 Gemini 仍在采集，但按需在看板上隐藏（见下方 `HIDDEN_SOURCE_KEYS`）。
 
 Qoder CLI 较新的转录（2026-11 起）会写入真实 `usage`（`input_tokens` 已含缓存），本工具按 `message.id` 去重后直接采用；
@@ -49,12 +49,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 工具栏的 **按来源 / 按模型** 切换复用同一套卡片、堆叠图、图例和明细表，只是把聚合轴从"来源"换成"模型"：
 把各来源每天的 `byModel` 跨来源合并成一个虚拟 root（同名模型在 Qoder / Claude Code / cc-switch 里出现几次都归一条）。
 
-- **模型名归一化**（`collect.ps1` 的 `NormModel`、`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` 的 `norm_model`、`index.html` 的 `normModel` 六份实现必须逐字一致；2026-10-13 用 47 条向量做四路交叉校验，逐份两两相等、零差异）：
+- **模型名归一化**（`collect.ps1` 的 `NormModel`、`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` 的 `norm_model`、`index.html` 的 `normModel` 八份实现必须逐字一致；2026-10-13 用 47 条向量做四路交叉校验，逐份两两相等、零差异）：
   转小写 → 取最后一个 `/` 之后的部分（`anthropic/claude-3-5-sonnet-20241022` → `claude-3-5-sonnet`）
   → 去尾部日期 `-([a-z]{1,4})?-[0-9]{4,8}`（`gpt-4o-20250801` → `gpt-4o`、`deepseek-v4-flash-0731` → `deepseek-v4-flash`）
   → 去尾部分隔符；空值和 Claude 的 `<synthetic>` 都落到 `unknown`。
   不做别名合并（`k3` 与 `kimi-k3` 各自成条），因为猜错别名会把两个真实模型并成一条假数据。
-  —— 六份实现只在"去前缀/去日期"这一步保持一致；**别名→产品名不在这里做**，见下一节。
+  —— 八份实现只在"去前缀/去日期"这一步保持一致；**别名→产品名不在这里做**，见下一节。
 - **不再合并「其他」**（2026-10-18 起）：所有模型逐一列出，按输入 token 降序。前 8 个用固定的 8 色调色板，
   第 9 个起用金色角旋转生成的深色系（亮度压到 45%，即使色相碰到调色板近似色也能区分）；`unknown` 固定灰色。
   排序带模型名 tie-break，保证图例、图表、表格里的顺序一致。
@@ -102,7 +102,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 | `collect-atomcode.py` | 读取 AtomCode 会话元数据（`~\.atomcode\sessions\*\*.meta` 的 turn_stats 真实 token；按轮次落日期，见下方数据源说明） |
 | `collect-dsh.py` | 读取 DSH 会话事件日志（`~\.dsh\sessions\*\*\session*.jsonl.zstd`；内嵌 Node 脚本解 zstd，**需要 `node` 在 PATH 上**） |
 | `collect-kiro.py` | 读取 kiro-cli 会话状态（`~\.kiro\sessions\cli\*.json`；本地无真实 token，按上下文百分比与字符数估算） |
-| `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述六个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
+| `collect-devin.py` | 读取 Devin CLI 的 `%APPDATA%\devin\cli\sessions.db`（`message_nodes` 的真实 per-request usage；`mode=ro` 打开） |
+| `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
 | `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
 | `start.bat` | 双击启动：先开浏览器再拉起 `server.py`（浏览器地址写死 8765，传别的端口需自己改 URL） |
 | `cache.json` | 最近一次扫描结果缓存（自动生成） |
@@ -146,6 +147,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
   （首轮按本轮结束值，缺失百分比的轮次沿用最近一次已知值）；输出侧 = 同目录 `<id>.jsonl` 里本轮 `message_ids` 对应的
   `AssistantMessage` 内容字符 × 0.32（thinking 不落盘，输出是下限）。请求数是真实值。模型取会话的
   `rts_model_state.model_info`（只保留最新值，中途换模型的会话整段归到最后一个模型）；日期按每轮 `end_timestamp` 切 UTC 日。
+- **Devin CLI**（`%APPDATA%\devin\cli\sessions.db`）：真实 token。每条 assistant 消息在 `message_nodes.chat_message` 的
+  `metadata.metrics` 里带 `{input_tokens, output_tokens, cache_read_tokens, context_input_tokens}` 和 `generation_model`。
+  `input_tokens` 不含缓存，`input_tokens + cache_read_tokens == context_input_tokens`，与同目录 ATIF 转录的 `prompt_tokens`
+  逐条相等（2026-12 核对），所以输入侧 = 两者相加，绝不把缓存再叠到转录的 prompt 上。`message_nodes` 是分支/子代理森林，
+  同一条消息会按节点重复存多份，按 `(session_id, message_id)` 去重后各副本的 metrics 完全一致；日期按 `created_at` 切 UTC 日，
+  `hidden=1` 的会话（CLI 里已删除的历史）跳过。ATIF 转录（`transcripts\<id>.json`）只覆盖主链最后一段，不作数据源。
 - **按需隐藏**：`server.py` 顶部的 `HIDDEN_SOURCE_KEYS = {"ccs-opencode", "ccs-gemini"}` 把 OpenCode / Gemini 两个标签页从 payload 里
   过滤掉（数据仍在采集，只是不显示，按模型视图也不会汇总它们）。想恢复某个标签页，删掉对应 key 即可。
 - **Trae 系（Trae / Trae CN / TRAE SOLO CN）：不支持**（2026-10-13 实测，三类存储全扫过）。
