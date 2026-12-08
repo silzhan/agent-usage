@@ -628,9 +628,9 @@ function render(){
     '柱状图分两张：上为输入 token、下为请求数；按来源时每根柱子按模型分段（同一来源用同色系深浅），悬浮可看每个工具下的具体模型和请求数。',
     '日期一律按 UTC 日切分（北京时间比 UTC 早 8 小时，跨天会落到前一日）。',
     'Qoder CLI：新转录含真实 usage，按 message.id 去重后直接采用（input_tokens 已含缓存）；'
-      + 'usage 为 0 的老转录才按字符估算——每个请求按重发全部前文上下文计，单请求按窗口封顶'
-      + '（内置 200K / BYOK ' + (DATA.customWindowK || 300) + 'K，≈' + (DATA.conv || 0.32) + ' token/字符），'
-      + '且只累计转录里 ≥30 字符的行。',
+      + 'usage 为 0 的老转录按消息估算（每个 message.id 一次）：输入 ≈ 28K + 0.119 × min(前文字符, 115 万)，'
+      + '输出 ≈ 0.49×正文 + 0.25×thinking + 0.45×工具入参字符；系数由 4.4 万条有真实 usage 的消息拟合，'
+      + '前文只累计 ≥30 字符的行。',
     'Claude Code：转录含真实 usage，输入侧 = input_tokens + cache_creation + cache_read。',
     'CodeBuddy / WorkBuddy：转录含真实 usage，inputTokens 已含缓存命中，不再叠加。',
     'Cline（CLI / VSCode 插件）：metrics 含真实 usage（inputTokens / tokens.prompt 取其一）。',

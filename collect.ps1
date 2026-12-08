@@ -1,19 +1,24 @@
 ﻿# collect.ps1 - scan qoder CLI transcripts and emit JSON usage stats (incremental)
-# Qoder's local usage fields are all 0, so we estimate tokens from character counts.
-# Each assistant request is assumed to resend the whole preceding context (capped at $CAP chars).
+# Newer Qoder transcripts carry real usage; older ones write all-zero usage, so those messages
+# are ESTIMATED from the transcript text with a model fitted on the real ones (see below).
 #
 # Incremental: per-file stats are cached in files-state.json keyed by path+mtime+size,
 # so a rescan only re-parses new/changed transcripts (usually a few seconds).
-param([switch]$Full, [int]$CustomWindowK = 300)
+param([switch]$Full)
 $ErrorActionPreference = 'SilentlyContinue'
 # ensure UTF-8 output when piped/captured (PS 5.1 defaults to OEM codepage)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 
-$conv = 0.32      # chars -> tokens (mixed cn/en/code)
-$CAP  = [long](200000 / $conv)             # qoder built-in models: 200K token window -> ~625K chars
-$CAPC = [long]($CustomWindowK * 1000 / $conv)  # BYOK (qoder-custom-*) models: default 300K tokens
-$MaxCap = [Math]::Max($CAP, $CAPC)
-$StateVersion = 10  # bump when estimation logic changes (invalidates old cache)
+$conv = 0.32      # chars -> tokens; no longer used by Qoder, only echoed for collect-kiro's footnote
+# Qoder estimate for transcripts whose usage is all zero (2026-12-08 fit on 44,247 messages that
+# DO carry real usage, ~6.48B input tokens; file-holdout total error 0.1%, time-split +6%):
+#   input  tokens = $EstB + $EstA * min(chars of all >=30-char lines before the message, $EstC)
+#   output tokens = $OutText*text chars + $OutThink*thinking chars + $OutTool*tool_use input chars
+# One estimate per message.id (a response is split into ~2.2-2.6 lines sharing it). The old
+# per-line, 0.32 token/char, hard-capped version overshot real input by 2.73x on the same data.
+$EstA = 0.1194; $EstB = 27976; $EstC = 1150000
+$OutText = 0.489; $OutThink = 0.245; $OutTool = 0.447
+$StateVersion = 11  # bump when estimation logic changes (invalidates old cache)
 $StatePath = Join-Path $PSScriptRoot 'files-state.json'
 
 # Must stay behaviourally identical to normModel() in index.html and norm_model() in
@@ -223,24 +228,19 @@ foreach ($r in $roots) {
         # text / tool_use are split into several lines sharing message.id, so fold by id first --
         # otherwise the request count inflates ~2.5x). input_tokens already includes cache_read
         # (verified against the CPA panel 2026-11-02), so do NOT add cache on top.
-        # Older transcripts write all-zero usage -> keep the character estimate per line.
-        # $lineCap, not $cap: PowerShell variable names are case-insensitive, so `$cap = $CAP`
-        # followed by `$cap = $CAPC` would permanently overwrite $CAP for every later file.
-        $lineCap = $CAP
-        if ($rawM -match '^qoder-custom-') { $lineCap = $CAPC }
-        $inEst = [Math]::Min($ctx, $lineCap)
-        $outL = [long]0
-        foreach ($tx in [regex]::Matches($line, '"text":"((?:[^"\\]|\\.)*)"')) { $outL += $tx.Groups[1].Value.Length }
-        $outEst = [Math]::Min($outL, $lineCap)
+        # Older transcripts write all-zero usage -> estimate once per message (see $EstA above):
+        # ctx0 is the context size when the message's FIRST line arrives; text / thinking /
+        # tool_use input chars are summed over all of its lines.
         $midM = [regex]::Match($line, '"message":\{"id":"([^"]+)"')
         $lineKey = if ($midM.Success) { $midM.Groups[1].Value } else { "line:$ln" }
         if (-not $qagg.ContainsKey($lineKey)) {
-          $qagg[$lineKey] = @{ day = $d; model = $model; lines = 0; inEst = [long]0; outEst = [long]0; inT = [long]0; outT = [long]0 }
+          $qagg[$lineKey] = @{ day = $d; model = $model; lines = 0; ctx0 = $ctx; txt = [long]0; thk = [long]0; tu = [long]0; inT = [long]0; outT = [long]0 }
         }
         $qa = $qagg[$lineKey]
         $qa.lines++
-        $qa.inEst += $inEst
-        $qa.outEst += $outEst
+        foreach ($tx in [regex]::Matches($line, '"text":"((?:[^"\\]|\\.)*)"')) { $qa.txt += $tx.Groups[1].Value.Length }
+        foreach ($tx in [regex]::Matches($line, '"thinking":"((?:[^"\\]|\\.)*)"')) { $qa.thk += $tx.Groups[1].Value.Length }
+        foreach ($tx in [regex]::Matches($line, '"input":(\{.*?\}),"')) { $qa.tu += $tx.Groups[1].Value.Length }
         # Last top-level usage object wins: content precedes usage, and quotes inside tool strings
         # are backslash-escaped so they cannot match these key patterns.
         $us = $line.LastIndexOf('"usage":{')
@@ -258,12 +258,9 @@ foreach ($r in $roots) {
           }
         }
       }
-      if (-not $r.real) {
-        $ctx += $line.Length
-        if ($ctx -gt $MaxCap) { $ctx = $MaxCap }
-      }
+      if (-not $r.real) { $ctx += $line.Length }   # uncapped: the estimator saturates at $EstC itself
     }
-    # fold per-message Qoder aggregates: real usage wins, otherwise keep the per-line estimates
+    # fold per-message Qoder aggregates: real usage wins, otherwise the per-message estimate
     foreach ($qa in $qagg.Values) {
       if (-not $days[$qa.day]) { $days[$qa.day] = @{ req = 0; inC = [long]0; outC = [long]0; inT = [long]0; outT = [long]0; m = @{} } }
       if ($qa.inT + $qa.outT -gt 0) {
@@ -272,10 +269,13 @@ foreach ($r in $roots) {
         $days[$qa.day].outT += $qa.outT
         Add-Model $days[$qa.day].m $qa.model 1 0 0 $qa.inT $qa.outT
       } else {
-        $days[$qa.day].req += $qa.lines
-        $days[$qa.day].inC += $qa.inEst
-        $days[$qa.day].outC += $qa.outEst
-        Add-Model $days[$qa.day].m $qa.model $qa.lines $qa.inEst $qa.outEst
+        # inC/outC hold ESTIMATED TOKENS here (not chars), so the aggregate multiplier is 1
+        $estIn  = [long][Math]::Round($EstB + $EstA * [Math]::Min($qa.ctx0, $EstC))
+        $estOut = [long][Math]::Round($OutText * $qa.txt + $OutThink * $qa.thk + $OutTool * $qa.tu)
+        $days[$qa.day].req++
+        $days[$qa.day].inC += $estIn
+        $days[$qa.day].outC += $estOut
+        Add-Model $days[$qa.day].m $qa.model 1 $estIn $estOut
       }
     }
     $state[$f.FullName] = @{ mtime = $mtime; size = $f.Length; root = $r.key; days = $days }
@@ -313,7 +313,7 @@ foreach ($r in $roots) {
     }
   }
   $days = @()
-  $mult = if ($r.real) { 1 } else { $conv }   # real usage = already tokens; estimated needs conv
+  $mult = 1   # inC/outC are tokens for every root (Qoder estimates are tokens since state v11)
   foreach ($k in ($day.Keys | Sort-Object)) {
     $v = $day[$k]
     $bm = [ordered]@{}
@@ -329,7 +329,7 @@ foreach ($r in $roots) {
     $dayOut = [long][Math]::Round($v.outC * $mult + $v.outT)
     # page labels: real vs estimated share of this day (Qoder can mix both)
     [long]$dayReal = if ($r.real) { $dayIn + $dayOut } else { $v.inT + $v.outT }
-    [long]$dayEst  = if ($r.real) { 0 } else { [Math]::Round(($v.inC + $v.outC) * $conv) }
+    [long]$dayEst  = if ($r.real) { 0 } else { $v.inC + $v.outC }
     $days += [pscustomobject]@{
       day = $k; requests = $v.req
       inTokens  = $dayIn
@@ -377,9 +377,6 @@ $saveObj = [ordered]@{ version = $StateVersion; files = [pscustomobject]$save }
 [pscustomobject]@{
   generatedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
   conv        = $conv
-  cap         = $CAP
-  customWindowK = $CustomWindowK
-  customCap   = $CAPC
   stateVersion = $StateVersion
   incremental = -not $Full
   reusedFiles = $reused

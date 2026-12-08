@@ -1,4 +1,4 @@
-# agent-usage — AI CLI Token 用量看板
+﻿# agent-usage — AI CLI Token 用量看板
 
 多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH、Kiro CLI、Devin CLI）的本地 token 用量统计与可视化。
 OpenCode 与 Gemini 仍在采集，但按需在看板上隐藏（见下方 `HIDDEN_SOURCE_KEYS`）。
@@ -17,7 +17,7 @@ Qoder CLI 较新的转录（2026-11 起）会写入真实 `usage`（`input_token
 python server.py [端口]     # 默认 8765
 ```
 
-打开 http://127.0.0.1:8765/ 。全量扫描约 25 秒（640 个转录文件，2026-10-13 实测 24.6s），之后缓存 1 分钟；
+打开 http://127.0.0.1:8765/ 。全量扫描约 65 秒（969 个转录文件，2026-12-08 实测），之后缓存 1 分钟；
 增量扫描约 1 秒。页面右上角"重新扫描"可强制刷新。
 数据停在区间外的来源（如 Qoder 桌面端）不会显示成一根 0，卡片副标题会写明「记录在所选区间外，最新 YYYY-MM-DD」。
 
@@ -33,14 +33,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 
 - **有真实 usage 就用真值**：一次响应会被拆成多条 assistant 行（thinking / text / tool_use，共用 `message.id`），
   先按 `message.id` 去重再计一次请求；`input_tokens` 已包含 `cache_read_input_tokens`，不再重复相加
-  （2026-11-02 与本机 CPA 网关面板逐项核对一致）。usage 全为 0 的老转录才走下面的字符估算。
-- 每个 assistant 请求按"重发全部前文上下文"计（与真实计费口径一致）；单请求上下文按窗口封顶：
-  内置模型 200K token → `$CAP` = 200000/0.32 ≈ 62.5 万字符，BYOK（`qoder-custom-*`）默认 300K → ≈ 93.75 万字符（`-CustomWindowK` 可调）
-- 上下文字符只累计转录里 **长度 ≥30 的行**（`collect.ps1` 的 `if ($line.Length -lt 30) { continue }`）：
-  一行就是一条 JSONL 记录，短到不足 30 字符的不是消息内容，不进 `$ctx`
-- 字符 → token 系数 0.32（中英混合代码场景约 3 字符/token），可在 `collect.ps1` 顶部调整 `$conv` / `$CAP`
-  - 系数是实测的，不是猜的（2026-10 复核）：全量 5.66 亿字符里 ASCII 字母 60% / 符号 19% / 数字 11% / 中文仅 2.7%，
-    按字符类各自的 BPE 效率加权得 0.323；再用 Claude Code 的真实 usage 交叉校准，长文本输出实测 ≈0.316 token/字符
+  （2026-11-02 与本机 CPA 网关面板逐项核对一致）。usage 全为 0 的老转录才走下面的估算。
+- **老转录按消息估算，系数由真实数据拟合**（2026-12-08，`$StateVersion` 11）。拟合集是本机 44,247 条带真实 usage 的消息
+  （6.48B 输入 token），每条消息只估一次（不是每行一次）：
+  - 输入 token = `28K + 0.1194 × min(前文字符, 115 万)`（`$EstB` / `$EstA` / `$EstC`）。前文字符 = 该消息首行到达时，
+    转录里此前所有 **长度 ≥30 的行**的总长度（`if ($line.Length -lt 30) { continue }`：短于 30 字符的不是消息内容）。
+    28K 是系统提示 + 工具定义的固定开销；0.1194 远低于字符均值 0.32，是因为行里有大量 JSON 外壳（id / 时间戳 / cwd）；
+    超过 115 万字符后真实上下文被压缩，输入基本不再增长。
+  - 输出 token = `0.489×text + 0.245×thinking + 0.447×tool_use 入参` 字符（`$OutText` / `$OutThink` / `$OutTool`）。
+  - 验证：按文件一半训练、一半测试，测试集总量误差 0.1%；按时间切分（9-15..10-31 训练、11 月起测试）高估 6%。
+    单条消息的误差仍有约 30%（输入）/ 37%（输出），所以日、模型这类小切片会有抖动，总量与趋势可信。
+  - 旧口径（每行一次、0.32 token/字符、62.5 万字符封顶）在同一批数据上是真实输入的 **2.73 倍**：
+    一次响应被拆成 2.2~2.6 行共用 `message.id`，每行各估一遍；输出又只数 `text`，比真实值低约 16 倍。
+    改后 Qoder 国际版输入 14.09B → 6.61B、国内版 7.38B → 5.09B，请求数 91,433 → 49,032 / 46,530 → 33,893（现在是消息数）。
+  - 局限：拟合集全是 2026-09-15 之后的转录，之前的老转录假设窗口与压缩行为相同；老转录里的模型别名
+    （`efficient` / `dfmodel` 等）没有单独拟合，内置与 BYOK 分开拟合的参数差别小于 10%，所以合用一组。
+  - 重新拟合：新转录越积越多，系数可以隔一段时间复核（把 `$EstA/$EstB/$EstC` 与 `$Out*` 对着新的真实消息再回归一次）。
 - 日期按 UTC 日切分（北京时间会晚 8 小时跨天）
 - 结果为估算：量级与分布可信，精确值以 Qoder 服务端为准
 
@@ -60,7 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
   排序带模型名 tie-break，保证图例、图表、表格里的顺序一致。
 - **成本只来自 cc-switch**：其它来源没有可靠单价，一律不估价。所以 `真实值` ≠ 一定有 `$`——本地转录有真实 token 但无金额，
   只有 cc-switch 覆盖的模型才带 `total_cost_usd`。cc-switch 的聚合止于清理前最后一天，若日期区间没覆盖到它，模型视图不会出现任何 `$`。
-- 采集状态文件升到 `version 10`，首次运行会全量重扫一次（约 25 秒 / 640 个文件），之后是约 1 秒的增量扫描。
+- 采集状态文件当前是 `version 11`，版本变更后首次运行会全量重扫一次（2026-12-08 实测约 65 秒 / 969 个文件），之后是约 1 秒的增量扫描。
 
 ### Qoder 模型别名 → 产品名
 
@@ -112,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 ## 数据源说明
 
 - **Qoder CLI**（`.qoder` / `.qoder-cn`）：优先用转录里的真实 usage（按 `message.id` 去重，`input_tokens` 已含缓存）；
-  老记录 usage 为 0 时退回字符估算（≈0.32 token/字符；内置模型 200K / BYOK `qoder-custom-*` 300K 窗口封顶）
+  老记录 usage 为 0 时按消息估算（见上方「估算口径」，系数由真实消息拟合）
 - **Claude Code 本地转录**（`.claude`）：真实 usage token；但 Claude Code 默认自动清理 30 天前的会话，历史会丢
 - **CodeBuddy 本地转录**（`.codebuddy`）：真实 usage（`providerData.usage.inputTokens/outputTokens`，毫秒时间戳）
 - **WorkBuddy 本地转录**（`.workbuddy`）：与 CodeBuddy 同一套记录结构，走 `collect.ps1` 里同一个分支。
