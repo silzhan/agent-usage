@@ -183,7 +183,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 
 ### 采集器报错不再静默
 
-`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` 抛异常时，`server.py` 以前只 `print` 到控制台并塞回空 `roots[]`，
+`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` 抛异常时，`server.py` 以前只 `print` 到控制台并塞回空 `roots[]`，
 表现就是**标签页莫名少几个**（真实事故：SQL 里选了不存在的 `request_model` 列，Codex/Gemini/OpenCode 三个标签页长期消失）。
 现在错误会随 `/api/usage` 的 `collectorErrors` 返回，并显示在看板右上角状态里。
 
