@@ -109,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 | `collect-sqlite.py` | 读取 SQLite 直存的来源（ZCode `~\.zcode\cli\db\db.sqlite`、Qoder 桌面端 `%APPDATA%\Qoder\...\local.db`），全部以 `mode=ro` 打开 |
 | `collect-atomcode.py` | 读取 AtomCode 会话元数据（`~\.atomcode\sessions\*\*.meta` 的 turn_stats 真实 token；按轮次落日期，见下方数据源说明） |
 | `collect-dsh.py` | 读取 DSH 会话事件日志（`~\.dsh\sessions\*\*\session*.jsonl.zstd`；内嵌 Node 脚本解 zstd，**需要 `node` 在 PATH 上**） |
-| `collect-kiro.py` | 读取 kiro-cli 会话状态（`~\.kiro\sessions\cli\*.json`；本地无真实 token，按上下文百分比与字符数估算） |
+| `collect-kiro.py` | 读取 kiro-cli 新格式会话（`~\.kiro\sessions\<hash>\cli_*_*\messages.jsonl`）与旧版状态（`~\.kiro\sessions\cli\*.json`）；本地无真实 token，按上下文百分比与字符数估算 |
 | `collect-devin.py` | 读取 Devin CLI 的 `%APPDATA%\devin\cli\sessions.db`（`message_nodes` 的真实 per-request usage；`mode=ro` 打开） |
 | `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
 | `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
@@ -147,14 +147,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
   `inputTokens` 不含缓存命中（已逐条核对 7 轮会话），输入侧 = `inputTokens + cacheReadTokens`。事件时间 epoch 毫秒 UTC；
   模型取该步之前最近的 `request/context`（或 `request/header`）事件，中途换模型的会话按步归属。失败的 `assistant/attempt` 全零、跳过。
   旧版 `session.jsonl.zstd` 仅在会话没有 `.v4` 文件时才读，不会重复计数。
-- **Kiro CLI**（`~\.kiro\sessions\cli\<id>.json`）：**只能估算**，看板标「估算」。每个会话一份状态文件，逐轮记录真实的
-  `total_request_count`、`end_timestamp` 和 `context_usage_percentage`（上下文占窗口的百分比，含系统提示与工具定义），
-  但 `input_token_count` / `output_token_count` 在本机全部会话里恒为 0（2026-12 逐个核对），本地拿不到真实 token；
-  `metering_usage[]` 的 credit 是计费单位不是 token，不能可靠换算。估算口径：
-  输入侧 = 每轮请求数 × (上一轮结束上下文 + 本轮结束上下文) / 2，其中上下文 = `context_usage_percentage / 100 × context_window_tokens`
-  （首轮按本轮结束值，缺失百分比的轮次沿用最近一次已知值）；输出侧 = 同目录 `<id>.jsonl` 里本轮 `message_ids` 对应的
-  `AssistantMessage` 内容字符 × 0.32（thinking 不落盘，输出是下限）。请求数是真实值。模型取会话的
-  `rts_model_state.model_info`（只保留最新值，中途换模型的会话整段归到最后一个模型）；日期按每轮 `end_timestamp` 切 UTC 日。
+- **Kiro CLI**（新格式 `~\.kiro\sessions\<hash>\cli_<id>_<suffix>\messages.jsonl`，旧格式 `~\.kiro\sessions\cli\<id>.json`）：**只能估算**，看板标「估算」。
+  本地所有格式都没有真实 token：旧状态里 `input_token_count` / `output_token_count` 在本机全部会话里恒为 0（2026-12 逐个核对），
+  新格式只有 `session_metadata.contextUsage.usagePercentage`；`metering_usage[]` 的 credit 是计费单位不是 token，不能可靠换算。估算口径：
+  输入侧 = 上下文占窗口百分比 / 100 × `context_window_tokens`。新格式每个请求结束都写一条 `contextUsage.usagePercentage`
+  （服务端算的上下文占比），按请求逐个累加，模型取该请求的 `reasoningModelId`（去掉 `qdev::` 前缀，如 auto / kimi-k3）；
+  旧格式每轮只有结束百分比，输入 = 每轮请求数 × (上一轮结束上下文 + 本轮结束上下文) / 2（首轮按本轮结束值，缺失沿用最近值），
+  模型取 `rts_model_state.model_info`（只保最新值，中途换模型的旧会话整段归到最后模型）。新格式文件开头会回放历史（没有
+  `turn_start` / `reasoningModelId`），只统计首个 `turn_start` 之后；同一会话被新格式覆盖的旧轮次（结束时间不早于首个
+  `turn_start`）跳过，不会重复计数。输出侧 = 助手正文 + tool_call 参数 + thinking 文本字符 × 0.32（旧格式取 `<id>.jsonl` 的
+  `AssistantMessage`；thinking 里的 `signature` / 加密 `redactedContent` 不计，未落盘的思考内容看不到，输出是下限）。请求数是真实值；
+  新格式按每个请求的时间戳切 UTC 日，旧格式按轮 `end_timestamp` 切 UTC 日；新模型若状态里没有窗口记录先按 1M（`DEFAULT_WINDOW`）算。
 - **Devin CLI**（`%APPDATA%\devin\cli\sessions.db`）：真实 token。每条 assistant 消息在 `message_nodes.chat_message` 的
   `metadata.metrics` 里带 `{input_tokens, output_tokens, cache_read_tokens, context_input_tokens}` 和 `generation_model`。
   `input_tokens` 不含缓存，`input_tokens + cache_read_tokens == context_input_tokens`，与同目录 ATIF 转录的 `prompt_tokens`

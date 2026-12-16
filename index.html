@@ -645,9 +645,10 @@ function render(){
     'Devin CLI：取 %APPDATA%/devin/cli/sessions.db 的 message_nodes；每条 assistant 消息带真实 usage，'
       + 'input_tokens 不含缓存，输入侧 = input_tokens + cache_read_tokens（等于转录的 prompt_tokens），'
       + '按 message_id 去重（分支/子代理会重复存同一消息）。',
-    'Kiro CLI：取 ~/.kiro/sessions/cli 的会话状态；本地只有 credits（metering_usage），token 字段恒为 0，'
-      + '所以输入按每轮结束时的 context_usage_percentage × 上下文窗口推算（轮内从上一轮结束值线性增长），'
-      + '输出按 <id>.jsonl 里 assistant 内容字符 ×' + (DATA.conv || 0.32) + ' 估算；请求数为真实值。',
+    'Kiro CLI：新格式取 ~/.kiro/sessions/*/*/messages.jsonl（逐请求 contextUsage 百分比 + 该请求 reasoningModelId），'
+      + '旧格式取 ~/.kiro/sessions/cli 的会话状态（没有真实 token 字段，只有 credits）；输入按上下文占比 × 窗口推算，'
+      + '新格式逐请求累加并按请求归属模型，旧格式按轮线性增长、整段归最后模型；输出按助手/tool/thinking 文本字符 ×'
+      + (DATA.conv || 0.32) + ' 估算（加密思考部分不计，是下限）；请求数为真实值。',
     'OpenCode / Gemini 仍照常采集，只是按需从页面隐藏（server.py 的 HIDDEN_SOURCE_KEYS）。',
     'Trae / Trae CN / TRAE SOLO CN 不在看板里：会话与 token 全在 SQLCipher 加密库，'
       + '明文存储（Local Storage / IndexedDB / state.vscdb）里一条消息都没有，无文本可估。',
