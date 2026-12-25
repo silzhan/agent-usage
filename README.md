@@ -1,7 +1,7 @@
 ﻿# agent-usage — AI CLI Token 用量看板
 
-多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH、Kiro CLI、Devin CLI）的本地 token 用量统计与可视化。
-OpenCode 与 Gemini 仍在采集，但按需在看板上隐藏（见下方 `HIDDEN_SOURCE_KEYS`）。
+多 AI 编程助手（Qoder CLI 国际/国内、Qoder 桌面端、Claude Code、CodeBuddy、WorkBuddy、Cline CLI/插件、Reasonix、Codex、ZCode、AtomCode、DSH、Kiro CLI、Devin CLI、Antigravity CLI）的本地 token 用量统计与可视化。
+OpenCode 仍在采集，但按需在看板上隐藏（见下方 `HIDDEN_SOURCE_KEYS`）。
 
 Qoder CLI 较新的转录（2026-11 起）会写入真实 `usage`（`input_tokens` 已含缓存），本工具按 `message.id` 去重后直接采用；
 老转录的 usage 全为 0，则退回扫描会话转录里的字符量来**估算** token 消耗。覆盖两个 CLI 目录：
@@ -57,7 +57,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 工具栏的 **按来源 / 按模型** 切换复用同一套卡片、堆叠图、图例和明细表，只是把聚合轴从"来源"换成"模型"：
 把各来源每天的 `byModel` 跨来源合并成一个虚拟 root（同名模型在 Qoder / Claude Code / cc-switch 里出现几次都归一条）。
 
-- **模型名归一化**（`collect.ps1` 的 `NormModel`、`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` 的 `norm_model`、`index.html` 的 `normModel` 八份实现必须逐字一致；2026-10-13 用 47 条向量做四路交叉校验，逐份两两相等、零差异）：
+- **模型名归一化**（`collect.ps1` 的 `NormModel`、`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` / `collect-antigravity.py` 的 `norm_model`、`index.html` 的 `normModel` 八份实现必须逐字一致；2026-10-13 用 47 条向量做四路交叉校验，逐份两两相等、零差异）：
   转小写 → 取最后一个 `/` 之后的部分（`anthropic/claude-3-5-sonnet-20241022` → `claude-3-5-sonnet`）
   → 去尾部日期 `-([a-z]{1,4})?-[0-9]{4,8}`（`gpt-4o-20250801` → `gpt-4o`、`deepseek-v4-flash-0731` → `deepseek-v4-flash`）
   → 去尾部分隔符；空值和 Claude 的 `<synthetic>` 都落到 `unknown`。
@@ -111,6 +111,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 | `collect-dsh.py` | 读取 DSH 会话事件日志（`~\.dsh\sessions\*\*\session*.jsonl.zstd`；内嵌 Node 脚本解 zstd，**需要 `node` 在 PATH 上**） |
 | `collect-kiro.py` | 读取 kiro-cli 新格式会话（`~\.kiro\sessions\<hash>\cli_*_*\messages.jsonl`）与旧版状态（`~\.kiro\sessions\cli\*.json`）；本地无真实 token，按上下文百分比与字符数估算 |
 | `collect-devin.py` | 读取 Devin CLI 的 `%APPDATA%\devin\cli\sessions.db`（`message_nodes` 的真实 per-request usage；`mode=ro` 打开） |
+| `collect-antigravity.py` | 读取 Antigravity CLI 的会话库（`~\.gemini\antigravity-cli\conversations\*.db` 的真实 per-request usage，`mode=ro` 打开） |
 | `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
 | `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
 | `start.bat` | 双击启动：先开浏览器再拉起 `server.py`（浏览器地址写死 8765，传别的端口需自己改 URL） |
@@ -131,7 +132,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 - **Qoder 桌面端**（`%APPDATA%\Qoder\SharedClientCache\cache\db\local.db` 的 `chat_message` 表）：
   取 `role='assistant'` 行的 `token_info` JSON（`prompt_tokens` / `completion_tokens`），模型名在 `model_info`。
   注意这台机器上这份数据**停在 2026-06-03**，默认 30 天窗口内看不到，把日期范围放宽才有数字
-- **cc-switch 汇总**（`.cc-switch/cc-switch.db`）：cc-switch 在清理前预聚合的真实日用量，含 USD 成本，覆盖 Claude / Codex / Gemini / OpenCode——Claude Code 丢失的历史靠它补回；与本地转录重叠日期由 server.py 自动去重
+- **cc-switch 汇总**（`.cc-switch/cc-switch.db`）：cc-switch 在清理前预聚合的真实日用量，含 USD 成本，覆盖 Claude / Codex / OpenCode——Claude Code 丢失的历史靠它补回；与本地转录重叠日期由 server.py 自动去重
 - **AtomCode**（`~\.atomcode\sessions\<proj>\<sid>.meta`）：真实 token。每轮的 `turn_stats[].model_usage[]` 带
   `{model_id, tokens:{input, output, cached_input}}`；`input` 与 `cached_input` 互不重叠（本机逐轮验证 `used_tokens == input + cached_input`），
   所以输入侧 = `input + cached_input`（与 cc-switch 同一计费口径，不要相加出双份缓存）。`.meta` 没有逐轮时间戳，日期按三级回退解析：
@@ -164,7 +165,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
   逐条相等（2026-12 核对），所以输入侧 = 两者相加，绝不把缓存再叠到转录的 prompt 上。`message_nodes` 是分支/子代理森林，
   同一条消息会按节点重复存多份，按 `(session_id, message_id)` 去重后各副本的 metrics 完全一致；日期按 `created_at` 切 UTC 日，
   `hidden=1` 的会话（CLI 里已删除的历史）跳过。ATIF 转录（`transcripts\<id>.json`）只覆盖主链最后一段，不作数据源。
-- **按需隐藏**：`server.py` 顶部的 `HIDDEN_SOURCE_KEYS = {"ccs-opencode", "ccs-gemini"}` 把 OpenCode / Gemini 两个标签页从 payload 里
+- **Antigravity CLI**（`~\.gemini\antigravity-cli\conversations\*.db`）：真实 token。`steps.metadata` 是 protobuf，带时间戳和每次请求的 usage
+  （input / output / cache read，output 已含思考），输入侧 = `input + cache read`，按 response id 去重，日期切 UTC 日；模型名取自 `gen_metadata`。
+  不读桌面版 IDE 的 `~\.gemini\antigravity\*.pb`。
+- **按需隐藏**：`server.py` 顶部的 `HIDDEN_SOURCE_KEYS = {"ccs-opencode"}` 把 OpenCode 标签页从 payload 里
   过滤掉（数据仍在采集，只是不显示，按模型视图也不会汇总它们）。想恢复某个标签页，删掉对应 key 即可。
 - **Trae 系（Trae / Trae CN / TRAE SOLO CN）：不支持**（2026-10-13 实测，三类存储全扫过）。
   - **会话与用量都在 SQLCipher 加密库**：`%APPDATA%\TRAE SOLO CN\ModularData\ai-agent\database.db`（61 MB，2026-10-10 还在写）、
@@ -186,7 +190,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 
 ### 采集器报错不再静默
 
-`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` 抛异常时，`server.py` 以前只 `print` 到控制台并塞回空 `roots[]`，
+`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` / `collect-antigravity.py` 抛异常时，`server.py` 以前只 `print` 到控制台并塞回空 `roots[]`，
 表现就是**标签页莫名少几个**（真实事故：SQL 里选了不存在的 `request_model` 列，Codex/Gemini/OpenCode 三个标签页长期消失）。
 现在错误会随 `/api/usage` 的 `collectorErrors` 返回，并显示在看板右上角状态里。
 

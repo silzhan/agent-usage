@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """collect-ccswitch.py - read REAL usage rollups from cc-switch's SQLite DB.
 
-cc-switch (provider switcher for Claude Code / Codex / Gemini) pre-aggregates
+cc-switch (provider switcher for Claude Code / Codex) pre-aggregates
 daily usage (tokens + USD cost) from CLI transcripts into
 ~/.cc-switch/cc-switch.db BEFORE Claude Code's 30-day auto-cleanup deletes
 them, so this is the authoritative historical source.
@@ -24,7 +24,6 @@ DB = os.path.expandvars(r"C:\Users\%USERNAME%\.cc-switch\cc-switch.db")
 APPS = {
     "claude":   ("ccs-claude", "Claude（cc-switch 汇总）"),
     "codex":    ("ccs-codex",  "Codex（cc-switch 汇总）"),
-    "gemini":   ("ccs-gemini", "Gemini（cc-switch 汇总）"),
     "opencode": ("ccs-opencode", "OpenCode（cc-switch 汇总）"),
 }
 

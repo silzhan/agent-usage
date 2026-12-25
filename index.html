@@ -212,9 +212,9 @@
 
 const COLOR_HEX = {
   intl:'#4f8ef7', cn:'#3ecf8e', cc:'#f7b84f',
-  'ccs-claude':'#f28e3c', 'ccs-codex':'#b48ef7', 'ccs-gemini':'#5cc8e8', 'ccs-opencode':'#e85c8a',
+  'ccs-claude':'#f28e3c', 'ccs-codex':'#b48ef7', 'ccs-opencode':'#e85c8a',
   'codebuddy':'#d4e157', 'workbuddy':'#4ec9b0', 'cline':'#7986cb', 'cline-vsc':'#9fa8da', 'reasonix':'#a1887f',
-  'zcode':'#e5484d', 'qoder-ide':'#8fa1b3', 'atomcode':'#c678dd', 'dsh':'#5cb85c', 'devin':'#2fb8a6',
+  'zcode':'#e5484d', 'qoder-ide':'#8fa1b3', 'atomcode':'#c678dd', 'dsh':'#5cb85c', 'devin':'#2fb8a6', 'antigravity':'#5cc8e8',
   'm:unknown':'#8a919c'   // the unattributed bucket reads as gray, not as one more model
 };
 const PALETTE = ['#4f8ef7','#3ecf8e','#f7b84f','#b48ef7','#e85c8a','#5cc8e8','#9fef4f','#ef9f4f'];
@@ -292,9 +292,9 @@ function appOf(r){
   if (r.key === 'atomcode') return 'AtomCode';
   if (r.key === 'dsh') return 'DSH';
   if (r.key === 'devin') return 'Devin';
+  if (r.key === 'antigravity') return 'Antigravity';
   if (/claude/i.test(l)) return 'Claude Code';
   if (/codex/i.test(l))  return 'Codex';
-  if (/gemini/i.test(l)) return 'Gemini';
   if (/opencode/i.test(l)) return 'OpenCode';
   if (/workbuddy/i.test(l)) return 'WorkBuddy';
   if (/codebuddy/i.test(l)) return 'CodeBuddy';
@@ -649,7 +649,9 @@ function render(){
       + '旧格式取 ~/.kiro/sessions/cli 的会话状态（没有真实 token 字段，只有 credits）；输入按上下文占比 × 窗口推算，'
       + '新格式逐请求累加并按请求归属模型，旧格式按轮线性增长、整段归最后模型；输出按助手/tool/thinking 文本字符 ×'
       + (DATA.conv || 0.32) + ' 估算（加密思考部分不计，是下限）；请求数为真实值。',
-    'OpenCode / Gemini 仍照常采集，只是按需从页面隐藏（server.py 的 HIDDEN_SOURCE_KEYS）。',
+    'Antigravity CLI：取 ~/.gemini/antigravity-cli/conversations/*.db 的逐请求真实 usage；'
+      + '输入侧 = input + cache read。',
+    'OpenCode 仍照常采集，只是按需从页面隐藏（server.py 的 HIDDEN_SOURCE_KEYS）。',
     'Trae / Trae CN / TRAE SOLO CN 不在看板里：会话与 token 全在 SQLCipher 加密库，'
       + '明文存储（Local Storage / IndexedDB / state.vscdb）里一条消息都没有，无文本可估。',
   ];
