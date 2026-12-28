@@ -158,7 +158,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
   `turn_start` / `reasoningModelId`），只统计首个 `turn_start` 之后；同一会话被新格式覆盖的旧轮次（结束时间不早于首个
   `turn_start`）跳过，不会重复计数。输出侧 = 助手正文 + tool_call 参数 + thinking 文本字符 × 0.32（旧格式取 `<id>.jsonl` 的
   `AssistantMessage`；thinking 里的 `signature` / 加密 `redactedContent` 不计，未落盘的思考内容看不到，输出是下限）。请求数是真实值；
-  新格式按每个请求的时间戳切 UTC 日，旧格式按轮 `end_timestamp` 切 UTC 日；新模型若状态里没有窗口记录先按 1M（`DEFAULT_WINDOW`）算。
+  新格式按每个请求的时间戳切 UTC 日，旧格式按轮 `end_timestamp` 切 UTC 日；新格式的窗口取 `session.json` 的
+  `skillCatalogueContextWindow.tokens`（本机 claude-sonnet-5.6 / claude-opus-5.5 为 1M，并按模型名记住、供缺这个字段的会话复用），
+  旧格式取 `rts_model_state.model_info.context_window_tokens`；两者都没有才回退 `DEFAULT_WINDOW`（200K）。
 - **Devin CLI**（`%APPDATA%\devin\cli\sessions.db`）：真实 token。每条 assistant 消息在 `message_nodes.chat_message` 的
   `metadata.metrics` 里带 `{input_tokens, output_tokens, cache_read_tokens, context_input_tokens}` 和 `generation_model`。
   `input_tokens` 不含缓存，`input_tokens + cache_read_tokens == context_input_tokens`，与同目录 ATIF 转录的 `prompt_tokens`

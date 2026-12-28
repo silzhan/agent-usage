@@ -26,7 +26,10 @@ kiro-cli writes two formats and neither contains real token counts:
 
 The dashboard therefore treats this root as estimated:
   - input side: context percentage x model context window. Live format has
-    one server-computed percentage per request. Legacy turns only have end
+    one server-computed percentage per request; the window comes from
+    session.json skillCatalogueContextWindow.tokens (e.g. claude-sonnet-5.6
+    and claude-opus-5.5 are 1M), then from legacy model_info by model name,
+    then DEFAULT_WINDOW. Legacy turns only have end
     percentages: input = n * (prev + cur) / 2 with
     cur = pct/100 * context_window_tokens; the first turn starts at `cur`;
     turns without a percentage carry the last known value forward (leading
@@ -170,16 +173,19 @@ def scan_new_session(path, windows, states):
     (day, model) -> [requests, inTokens, outTokens].
     """
     sdir = os.path.dirname(path)
+    sj = {}
     try:
         with open(os.path.join(sdir, "session.json"), encoding="utf-8") as fh:
-            sid = (json.load(fh) or {}).get("id") or ""
+            sj = json.load(fh) or {}
     except (OSError, ValueError):
-        sid = ""
+        pass
+    sid = sj.get("id") or ""
     m = re.match(r"^cli_([0-9a-fA-F-]{36})_", os.path.basename(sdir))
     uid = m.group(1).lower() if m else (sid or os.path.basename(sdir))
     state = states.get(uid) or {}
-    fallback_model = state.get("model") or "unknown"
-    session_window = state.get("window") or DEFAULT_WINDOW
+    fallback_model = state.get("model") or live_model(sj.get("modelId"))
+    session_window = ((sj.get("skillCatalogueContextWindow") or {}).get("tokens")
+                      or state.get("window") or DEFAULT_WINDOW)
 
     stats = {}
     live_start = None
@@ -266,6 +272,19 @@ def main():
             "updated_at": d.get("updated_at"),
         })
     state_by_uid = dict((s["uid"], s) for s in states)
+
+    # Live sessions record the model window in session.json; learn it by model
+    # name so sessions that omit the field still get the right window.
+    for sess_path in sorted(glob.glob(os.path.join(os.path.dirname(SESSIONS), "*", "*", "session.json"))):
+        try:
+            with open(sess_path, encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        win = (d.get("skillCatalogueContextWindow") or {}).get("tokens")
+        model = live_model(d.get("modelId"))
+        if win and model != "unknown":
+            windows.setdefault(model, win)
 
     live_starts = {}
     live_stats = {}
