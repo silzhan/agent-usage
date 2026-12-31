@@ -29,6 +29,7 @@ DSH_PY = os.path.join(BASE_DIR, "collect-dsh.py")
 KIRO_PY = os.path.join(BASE_DIR, "collect-kiro.py")
 DEVIN_PY = os.path.join(BASE_DIR, "collect-devin.py")
 ANTIGRAVITY_PY = os.path.join(BASE_DIR, "collect-antigravity.py")
+CODEBUDDY_TRACES_PY = os.path.join(BASE_DIR, "collect-codebuddy-traces.py")
 CACHE_PATH = os.path.join(BASE_DIR, "cache.json")
 # Sources hidden from the dashboard by request (2026-10-18): still collected,
 # just dropped from the payload. Delete a key to bring its tab back.
@@ -100,6 +101,37 @@ def _model_names():
     return names
 
 
+def _merge_codebuddy_traces(roots, cbtr):
+    """Fold trace-derived CodeBuddy days into the existing codebuddy tab, only for
+    dates NOT already covered by session .jsonl (avoids double counting on overlap days,
+    same day-level approach as the cc-switch Claude dedup above)."""
+    tr_by_day = {}
+    for r in cbtr.get("roots") or []:
+        if r.get("key") == "codebuddy-traces":
+            for d in r.get("days") or []:
+                tr_by_day[d["day"]] = d
+    if not tr_by_day:
+        return
+    cb = next((r for r in roots if r.get("key") == "codebuddy"), None)
+    have = {d["day"] for d in (cb.get("days") or [])} if cb is not None else set()
+    add = [tr_by_day[k] for k in sorted(tr_by_day) if k not in have]
+    if cb is None:
+        if not add:
+            return
+        cb = {"key": "codebuddy", "label": "CodeBuddy (.codebuddy)", "sessions": 0,
+              "real": True, "days": [], "requests": 0, "inTokens": 0, "outTokens": 0,
+              "realTokens": 0, "estTokens": 0}
+        roots.append(cb)
+    if add:
+        cb["days"] = sorted(list(cb.get("days") or []) + add, key=lambda d: d["day"])
+        cb["inTokens"] = sum(d["inTokens"] for d in cb["days"])
+        cb["outTokens"] = sum(d["outTokens"] for d in cb["days"])
+        cb["realTokens"] = sum(d.get("realTokens", d["inTokens"] + d["outTokens"]) for d in cb["days"])
+        cb["estTokens"] = sum(d.get("estTokens", 0) for d in cb["days"])
+        cb["requests"] = sum(d["requests"] for d in cb["days"])
+        cb["traceBackfilledDays"] = [d["day"] for d in add]
+
+
 def get_usage(force=False):
     now = time.time()
     with _lock:
@@ -119,7 +151,8 @@ def get_usage(force=False):
         kiro, kiro_err = _run_collector(KIRO_PY)     # kiro-cli session state (estimated tokens)
         devin, devin_err = _run_collector(DEVIN_PY)  # Devin CLI sessions.db (real usage)
         agy, agy_err = _run_collector(ANTIGRAVITY_PY)  # Antigravity CLI (real usage)
-        errors = [e for e in (ccs_err, sdb_err, acs_err, dsh_err, kiro_err, devin_err, agy_err) if e]
+        cbtr, cbtr_err = _run_collector(CODEBUDDY_TRACES_PY)  # CodeBuddy traces history (real usage)
+        errors = [e for e in (ccs_err, sdb_err, acs_err, dsh_err, kiro_err, devin_err, agy_err, cbtr_err) if e]
         roots = list(data.get("roots") or [])
         # dedup: drop transcript days already covered by cc-switch claude rollups
         ccs_claude_days = set()
@@ -132,6 +165,7 @@ def get_usage(force=False):
                 r["inTokens"] = sum(d["inTokens"] for d in r["days"])
                 r["outTokens"] = sum(d["outTokens"] for d in r["days"])
                 r["requests"] = sum(d["requests"] for d in r["days"])
+        _merge_codebuddy_traces(roots, cbtr)
         roots += list(ccs.get("roots") or [])
         roots += list(sdb.get("roots") or [])
         roots += list(acs.get("roots") or [])

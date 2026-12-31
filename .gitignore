@@ -1,6 +1,8 @@
 # generated at runtime - local state, not committed
 cache.json
 files-state.json
+codebuddy-traces-state.json
+codebuddy-traces-state.json.tmp
 dashboard.png
 __pycache__/
 server.log

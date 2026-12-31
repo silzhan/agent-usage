@@ -57,12 +57,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 工具栏的 **按来源 / 按模型** 切换复用同一套卡片、堆叠图、图例和明细表，只是把聚合轴从"来源"换成"模型"：
 把各来源每天的 `byModel` 跨来源合并成一个虚拟 root（同名模型在 Qoder / Claude Code / cc-switch 里出现几次都归一条）。
 
-- **模型名归一化**（`collect.ps1` 的 `NormModel`、`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` / `collect-antigravity.py` 的 `norm_model`、`index.html` 的 `normModel` 八份实现必须逐字一致；2026-10-13 用 47 条向量做四路交叉校验，逐份两两相等、零差异）：
+- **模型名归一化**（`collect.ps1` 的 `NormModel`、`collect-ccswitch.py` / `collect-sqlite.py` / `collect-atomcode.py` / `collect-dsh.py` / `collect-kiro.py` / `collect-devin.py` / `collect-antigravity.py` / `collect-codebuddy-traces.py` 的 `norm_model`、`index.html` 的 `normModel` 十份实现必须逐字一致；2026-10-13 用 47 条向量做四路交叉校验，逐份两两相等、零差异）：
   转小写 → 取最后一个 `/` 之后的部分（`anthropic/claude-3-5-sonnet-20241022` → `claude-3-5-sonnet`）
   → 去尾部日期 `-([a-z]{1,4})?-[0-9]{4,8}`（`gpt-4o-20250801` → `gpt-4o`、`deepseek-v4-flash-0731` → `deepseek-v4-flash`）
   → 去尾部分隔符；空值和 Claude 的 `<synthetic>` 都落到 `unknown`。
   不做别名合并（`k3` 与 `kimi-k3` 各自成条），因为猜错别名会把两个真实模型并成一条假数据。
-  —— 八份实现只在"去前缀/去日期"这一步保持一致；**别名→产品名不在这里做**，见下一节。
+  —— 各份实现只在"去前缀/去日期"这一步保持一致；**别名→产品名不在这里做**，见下一节。
 - **不再合并「其他」**（2026-10-18 起）：所有模型逐一列出，按输入 token 降序。前 8 个用固定的 8 色调色板，
   第 9 个起用金色角旋转生成的深色系（亮度压到 45%，即使色相碰到调色板近似色也能区分）；`unknown` 固定灰色。
   排序带模型名 tie-break，保证图例、图表、表格里的顺序一致。
@@ -112,18 +112,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 | `collect-kiro.py` | 读取 kiro-cli 新格式会话（`~\.kiro\sessions\<hash>\cli_*_*\messages.jsonl`）与旧版状态（`~\.kiro\sessions\cli\*.json`）；本地无真实 token，按上下文百分比与字符数估算 |
 | `collect-devin.py` | 读取 Devin CLI 的 `%APPDATA%\devin\cli\sessions.db`（`message_nodes` 的真实 per-request usage；`mode=ro` 打开） |
 | `collect-antigravity.py` | 读取 Antigravity CLI 的会话库（`~\.gemini\antigravity-cli\conversations\*.db` 的真实 per-request usage，`mode=ro` 打开） |
+| `collect-codebuddy-traces.py` | 读取 CodeBuddy traces（`~\.codebuddy\traces` 下 jsonl）generation span 的 chat.completion 真实 usage，按 completion id 去重并剔除辅助调用（标题/输入建议/摘要）；持久化到 `codebuddy-traces-state.json`，源 trace 被清理后仍保留 |
 | `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
 | `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
 | `start.bat` | 双击启动：先开浏览器再拉起 `server.py`（浏览器地址写死 8765，传别的端口需自己改 URL） |
 | `cache.json` | 最近一次扫描结果缓存（自动生成） |
 | `files-state.json` | 增量扫描状态（自动生成，`version` 变更时整体作废重扫） |
+| `codebuddy-traces-state.json` | CodeBuddy traces 的已见 completion 持久化存储（自动生成，已 gitignore；不随源 trace 删除而丢历史） |
 
 ## 数据源说明
 
 - **Qoder CLI**（`.qoder` / `.qoder-cn`）：优先用转录里的真实 usage（按 `message.id` 去重，`input_tokens` 已含缓存）；
   老记录 usage 为 0 时按消息估算（见上方「估算口径」，系数由真实消息拟合）
 - **Claude Code 本地转录**（`.claude`）：真实 usage token；但 Claude Code 默认自动清理 30 天前的会话，历史会丢
-- **CodeBuddy 本地转录**（`.codebuddy`）：真实 usage（`providerData.usage.inputTokens/outputTokens`，毫秒时间戳）
+- **CodeBuddy 本地转录 + traces 历史补回**（`.codebuddy`）：转录为真实 usage（`providerData.usage.inputTokens/outputTokens`，毫秒时间戳，`inputTokens` 已含缓存）。
+  **丢史根因与补回口径**（2026-12-31 本机核查）：旧版本 CodeBuddy 在会话启动时会自动清理 mtime 超过 `cleanupPeriodDays`（默认 30 天）的会话 `.jsonl`（本机 12-28 删 16 个、12-31 22:16 删 1 个；22:18 更新后的新版自动清理已改为 `retainSessionHistory: true` 不删 jsonl，但仍清理 traces，手动 `codebuddy cleanup` 仍会删 jsonl），而 `collect.ps1` 在文件消失后也会移除其缓存统计，导致 CodeBuddy 历史看板回退。
+  现由 `collect-codebuddy-traces.py` 从 `~/.codebuddy/traces` 的 generation span `toolOutput`（部分大响应外置为 `__WBTPREF1__` 引用时回退用 span 顶层 `inputTokens/outputTokens`）提取真实 usage，按 completion id 全局去重并剔除 `prompt_suggestion` / `conversation_topic` / `summary` 三类辅助调用（与 jsonl 主对话口径一致），按 `created` 秒级时间戳切 UTC 日；结果写入 `codebuddy-traces-state.json` 永久保留。`server.py` 按天去重合并进同一个 `codebuddy` 标签页：**只补会话 `.jsonl` 完全没有的日期**（与 cc-switch 对 Claude 的按天去重同理），重叠日期仍只取会话转录，不双算。注意 `~/.codebuddy/traces` 之外已丢失且无 trace 留存的更早记录本地无法补回，精确总量以官方服务端为准。
 - **WorkBuddy 本地转录**（`.workbuddy`）：与 CodeBuddy 同一套记录结构，走 `collect.ps1` 里同一个分支。
   ⚠️ 记录里的 `"credit":0.31` 是**额度单位、不是美元**（本机 132 条合计 403.46），本工具不解析它，所以 WorkBuddy 不显示 `$`
 - **ZCode**（`~\.zcode\cli\db\db.sqlite` 的 `model_usage` 表）：真实 token，按 `started_at` 毫秒时间戳切 UTC 日。

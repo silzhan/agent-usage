@@ -632,7 +632,9 @@ function render(){
       + '输出 ≈ 0.49×正文 + 0.25×thinking + 0.45×工具入参字符；系数由 4.4 万条有真实 usage 的消息拟合，'
       + '前文只累计 ≥30 字符的行。',
     'Claude Code：转录含真实 usage，输入侧 = input_tokens + cache_creation + cache_read。',
-    'CodeBuddy / WorkBuddy：转录含真实 usage，inputTokens 已含缓存命中，不再叠加。',
+    'CodeBuddy：转录含真实 usage，inputTokens 已含缓存命中，不再叠加；会话转录缺失的历史日期由 ~/.codebuddy/traces 的真实 usage 补回'
+      + '（按 completion id 去重、剔除标题/输入建议等辅助调用，只补转录没有的日期，落盘保留不因 trace 清理而丢失）。',
+    'WorkBuddy：与 CodeBuddy 同一套记录结构，inputTokens 已含缓存命中。',
     'Cline（CLI / VSCode 插件）：metrics 含真实 usage（inputTokens / tokens.prompt 取其一）。',
     'Reasonix：逐请求 stats 含真实 usage，prompt 已含 cache_hit + cache_miss。',
     'ZCode：取 ~/.zcode/cli/db/db.sqlite 的 model_usage 表（input_tokens 已含缓存，不含划词 side-chat）。',
