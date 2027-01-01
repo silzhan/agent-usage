@@ -22,6 +22,7 @@ import math
 import os
 import re
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -96,6 +97,9 @@ def read_raw_config(config_path=CONFIG_PATH):
 
 
 def save_raw_config(cfg, config_path=CONFIG_PATH):
+    d = os.path.dirname(os.path.abspath(config_path))
+    if d and not os.path.isdir(d):
+        os.makedirs(d, exist_ok=True)
     _atomic_write_json(config_path, cfg, indent=2)
 
 
@@ -106,11 +110,35 @@ def _safe_int(v, default):
         return default
 
 
+def _token_from_git_credential(host="github.com"):
+    """Reuse an already-stored git credential for github.com, without any interactive prompt."""
+    try:
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+        p = subprocess.run(
+            ["git", "-c", "credential.interactive=false", "credential", "fill"],
+            input=("protocol=https\nhost=%s\n\n" % host).encode("utf-8"),
+            capture_output=True, timeout=8, env=env,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if p.returncode != 0:
+        return ""
+    for line in p.stdout.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("password="):
+            return line[len("password="):].strip()
+    return ""
+
+
 def resolve_config(config_path=CONFIG_PATH):
-    """Resolve local config + env token into runtime settings (token never persisted by us)."""
+    """Resolve config/env/git-credential into runtime settings (token never persisted by us)."""
     raw = read_raw_config(config_path)
     token = (os.environ.get("USAGE_CLOUD_TOKEN") or os.environ.get("GITHUB_TOKEN")
              or raw.get("token") or "").strip()
+    token_source = "explicit" if token else ""
+    if not token and raw.get("autoGitCredential", True) is not False:
+        token = _token_from_git_credential()
+        if token:
+            token_source = "credential"
     err = None
     raw_mid = str(raw.get("machineId") or "").strip()
     mid = raw_mid
@@ -141,6 +169,7 @@ def resolve_config(config_path=CONFIG_PATH):
     return {
         "enabled": enabled,
         "token": token,
+        "tokenSource": token_source,
         "owner": owner,
         "repo": repo,
         "branch": branch,
@@ -460,6 +489,10 @@ class GitHubClient:
             return "%s (HTTP %s)" % (parsed["message"], status)
         return "HTTP %s" % status
 
+    def get_repo_info(self):
+        """GET /repos/{owner}/{repo} -> (status, parsed_json)."""
+        return self._request("GET", self._repo_path())
+
     def branch_exists(self, branch):
         st, parsed = self._request(
             "GET", self._repo_path("/branches/" + urllib.parse.quote(branch, safe="/")))
@@ -488,7 +521,7 @@ class GitHubClient:
                 if (200 <= st3 < 300) or st3 == 422 or self.branch_exists(branch):
                     return True
         # Fallback: create branch pointing at default branch head (Contents API only adds machines/*.json).
-        st_r, info = self._request("GET", self._repo_path())
+        st_r, info = self.get_repo_info()
         if not (200 <= st_r < 300 and isinstance(info, dict)):
             raise CloudError("无法读取仓库信息: %s。请确认 Token 对该仓库有 Contents: Read and write 权限，"
                              "且仓库路径 owner/repo 正确" % self._err_msg(info, st_r))
@@ -649,6 +682,9 @@ class CloudSyncManager:
         self._pull_error = None
         self._last_push_at = None
         self._last_pull_at = None
+        self._perm_token_checked = None
+        self._perm_ok = False
+        self._perm_probe_running = False
 
     def _current_config(self):
         try:
@@ -660,12 +696,58 @@ class CloudSyncManager:
         key = (stamp, env_tok)
         with self._lock:
             if self._cfg_cache is None or self._cfg_stamp != key:
-                self._cfg_cache = resolve_config(self.config_path)
+                new_cfg = resolve_config(self.config_path)
+                old = self._cfg_cache
+                if (old is None or old.get("token") != new_cfg.get("token")
+                        or old.get("tokenSource") != new_cfg.get("tokenSource")):
+                    self._perm_token_checked = None
+                    self._perm_ok = False
+                    self._perm_probe_running = False
+                self._cfg_cache = new_cfg
+                try:
+                    st2 = os.stat(self.config_path)
+                    key = ((st2.st_mtime_ns, st2.st_size), env_tok)
+                except OSError:
+                    key = (None, env_tok)
                 self._cfg_stamp = key
             return self._cfg_cache
 
+    def _ensure_perm_probe(self, cfg):
+        with self._lock:
+            if self._perm_probe_running or self._perm_token_checked == cfg["token"]:
+                return
+            self._perm_probe_running = True
+            t = threading.Thread(target=self._run_perm_probe, args=(cfg,), daemon=True)
+        t.start()
+
+    def _run_perm_probe(self, cfg):
+        """Only auto-sync via ambient git credential when token can actually push to this repo."""
+        ok = False
+        try:
+            client = self.client_factory(cfg)
+            st, info = client.get_repo_info()
+            if st == 200 and isinstance(info, dict):
+                perms = info.get("permissions") or {}
+                ok = bool(perms.get("push") or perms.get("admin"))
+        except Exception:
+            ok = False
+        with self._lock:
+            if self._cfg_cache and self._cfg_cache.get("token") == cfg.get("token"):
+                self._perm_token_checked = cfg["token"]
+                self._perm_ok = ok
+            self._perm_probe_running = False
+
     def enabled(self):
-        return bool(self._current_config()["enabled"])
+        cfg = self._current_config()
+        if not cfg["enabled"]:
+            return False
+        if cfg.get("tokenSource") == "credential":
+            # Ambient git credential: verify push permission in background first, so
+            # someone cloning without write access stays in pure-local mode silently.
+            self._ensure_perm_probe(cfg)
+            with self._lock:
+                return self._perm_ok
+        return True
 
     def config_error(self):
         return self._current_config().get("configError")
@@ -869,7 +951,10 @@ def _cmd_setup(args):
     print("已就绪：仓库 %s/%s 的数据分支 %s 已存在。" % (cfg["owner"], cfg["repo"], cfg["branch"]))
     print("本机 machineId = %s（注意：每台电脑的 machineId 必须不同！）" % cfg["machineId"])
     print("下一步：运行 python cloud_sync.py push 上传一次，或启动 python server.py 自动定时同步。")
-    print("提醒：cloud-config.json 已在 .gitignore 中，切勿把 Token 发到公开地方。")
+    if cfg.get("tokenSource") == "credential":
+        print("Token 来源：自动复用本机 git 凭证（未写入 cloud-config.json，不会落盘）。")
+    else:
+        print("提醒：cloud-config.json 已在 .gitignore 中，切勿把 Token 发到公开地方。")
     return 0
 
 
@@ -946,8 +1031,9 @@ def _cmd_status(args):
     if cfg.get("configError"):
         print("配置错误: %s" % cfg["configError"])
     print("仓库/分支: %s/%s @ %s" % (cfg["owner"], cfg["repo"], cfg["branch"]))
-    mid_disp = cfg["machineId"] if (cfg["token"] or os.path.exists(CONFIG_PATH)) else "（setup 后自动生成或用 --machine-id 指定）"
-    print("本机 machineId: %s，Token 已配置: %s" % (mid_disp, "是" if cfg["token"] else "否"))
+    mid_disp = cfg["machineId"] if (cfg["token"] or os.path.exists(CONFIG_PATH)) else "（首次同步时自动生成或用 --machine-id 指定）"
+    src_label = {"explicit": "配置文件/环境变量", "credential": "本机 git 凭证自动复用（不落盘）"}.get(cfg.get("tokenSource"), "无")
+    print("本机 machineId: %s，Token 来源: %s" % (mid_disp, src_label))
     print("本机账本: %d 个来源，%d 个日期" % (len(ledger["sources"]), len(days)))
     print("本地缓存的云端机器: %s" % (", ".join(sorted(remote.keys())) or "（暂无）"))
     try:

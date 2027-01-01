@@ -35,70 +35,77 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 
 家里电脑、公司电脑、笔记本各自本地跑本看板时，可以把用量汇总到同一个 GitHub 仓库的独立数据分支 `usage-data`，任意一台电脑的页面都能看到全部电脑加总的数据。2 台、3 台或更多台用法相同，多一台就多配一个 `machineId`。
 
-### 快速上手（三步开通）
+### 快速上手
 
-**第 0 步：每台电脑先把代码更新到最新**
+按你平时「拉代码、跑起来」的习惯分两种情况：
 
-确保项目目录里有 `cloud_sync.py`：
+#### 方式一（零配置，最省事）：机器本来就有本仓库的 HTTPS git 推送权限
+
+适用于平时用 **HTTPS** 地址（`https://github.com/silzhan/agent-usage`）执行过 `git push` / `git pull`、凭证已经存在 Windows 凭据管理器（Git Credential Manager）里的电脑。
+
+**每台电脑只需要两步：**
 
 ```bash
 git pull
 ```
 
-**第 1 步：生成一个 GitHub Token（多台电脑可共用这一个）**
+然后照常双击 `start.bat`（或 `python server.py`）。**不需要生成 Token、不需要跑 `setup`。**
+
+启动后程序会自动完成这些事：
+
+- **自动复用 git 凭证**：用 `git credential fill`（已禁用交互弹窗）读取本机现成的 `github.com` 凭证来调 GitHub API。**Token 只留在内存里，不写进任何配置文件。**
+- **先验写权限再同步**：后台先查询该凭证对 `silzhan/agent-usage` 是否有推送权限（`permissions.push`）——有权限才真正开启云同步。没有推送权限的人就算 clone 了代码，也会**静默保持纯本机模式，不上传、不报错**。
+- **自动生成机器别名**：自动生成随机别名 `pc-xxxxxxxx` 并保存到本机 `cloud-config.json`（文件里**只有别名、没有 Token**），每台电脑天然不撞名。
+- **自动上传与合并**：权限检查通过（通常启动后十几秒内）立即上传一次本机分片并拉取其它机器分片；之后每 5 分钟上传、每 2 分钟拉取（**不开浏览器也照传**）。
+
+**怎么确认已生效、哪台是哪台：**
+
+- 看页面右上角状态栏：出现 **`云端 1 台合计`** 说明本机已加入云端同步；多台都跑起来后会变成 **`云端 2 台合计`**（或更多）。
+- 鼠标悬停状态栏文字，可查看本机别名、参与合并的机器列表、最近上传/拉取时间。
+- 想知道当前这台电脑对应哪个别名：在这台电脑的项目目录运行 `python cloud_sync.py status`，看「本机 machineId」一行。
+- 想给机器改成好记的别名（例如 `work`）：在这台电脑终端执行 `python cloud_sync.py setup --machine-id work`（不用传 `--token`，会继续复用 git 凭证且不落盘 Token）。若之前已经用过自动别名上传过，可顺手到 GitHub 的 `usage-data` 分支删掉旧的 `machines/pc-xxxxxxxx.json`，避免旧别名残留被算成一台额外机器。
+
+#### 方式二（手动 Token）：用 SSH key 拉代码、或想单独指定 Token / 别名的机器
+
+如果某台电脑用 **SSH**（`git@github.com:...`）拉代码、本机没有 HTTPS 的 git 凭证，自动凭证复用会拿不到 Token，此时按下面手动配置一次即可（每台电脑各配各的）：
+
+**1. 生成一个 GitHub Token（多台电脑可共用）**
 
 1. 打开 GitHub → 右上角头像 → `Settings` → 左侧最下方 `Developer settings` → `Personal access tokens` → `Fine-grained tokens` → `Generate new token`。
 2. 按下面填写：
    - `Token name`：随意，如 `usage-sync`。
    - `Expiration`：按需选择有效期。
-   - `Repository access`：选 **`Only select repositories`**，在下拉框里勾选 **`silzhan/agent-usage`**（如果你用的是自己的 fork，选对应仓库，并在下一步 `setup` 时加 `--owner <你的用户名>`）。
-   - `Permissions` → 展开 `Repository permissions` → 找到 **`Contents`**，右侧下拉选 **`Read and write`**（其它权限都不用给）。
-3. 点 `Generate token`，复制生成的 `github_pat_...` 字符串（只完整显示这一次，先保存在本地记事本）。
+   - `Repository access`：选 **`Only select repositories`**，勾选 **`silzhan/agent-usage`**（如果是自己的 fork，选对应仓库并在 `setup` 时加 `--owner <你的用户名>`）。
+   - `Permissions` → `Repository permissions` → 找到 **`Contents`**，设为 **`Read and write`**（其它权限都不用给）。
+3. 生成并复制 `github_pat_...`（只完整显示一次）。
 
-> 安全提醒：Token 是这个仓库的写权限凭证，**只在你自己电脑的终端里输入，不要发到聊天窗口、群聊或提交进仓库**。
+> Token 是仓库写权限凭证，**只在你自己电脑的终端里输入，不要发到聊天窗口、群聊或提交进仓库**。
 
-**第 2 步：每台电脑在各自的终端里执行一次初始化**
+**2. 在每台电脑各自的终端里执行一次 `setup`（别名必须互不相同）**
 
-给每台电脑起一个**互不相同**的简单别名（只能包含字母、数字、下划线 `_`、连字符 `-`）：
+```bash
+# 家里电脑
+python cloud_sync.py setup --token <你的Token> --machine-id home
 
-- **家里电脑**（把 `<你的Token>` 换成上一步复制的字符串）：
+# 公司电脑
+python cloud_sync.py setup --token <你的Token> --machine-id work
 
-  ```bash
-  python cloud_sync.py setup --token <你的Token> --machine-id home
-  ```
-
-- **公司电脑**（`git pull` 拿到代码后执行，别名用 `work`）：
-
-  ```bash
-  python cloud_sync.py setup --token <你的Token> --machine-id work
-  ```
-
-- **第三台电脑**（以此类推，别名用 `laptop`）：
-
-  ```bash
-  python cloud_sync.py setup --token <你的Token> --machine-id laptop
-  ```
-
-执行成功会打印 `已就绪：仓库 silzhan/agent-usage 的数据分支 usage-data 已存在。` 这条命令只做两件事：把 Token 和别名保存到本机 `cloud-config.json`（已 gitignore），并在 GitHub 上自动创建 `usage-data` 分支（已存在则直接跳过）。若 GitHub 拒绝创建空根分支，会自动退化为从默认分支建分支，后续也只往里写 `machines/*.json`，不影响 `main`。
-
-不想把 Token 写进文件？初始化时不传 `--token`（可配合 `--machine-id` 只设别名），改为设置环境变量 `USAGE_CLOUD_TOKEN`（优先级高于配置文件）：
-
-```powershell
-# Windows PowerShell：当前窗口临时生效
-$env:USAGE_CLOUD_TOKEN = "github_pat_..."
-# 永久写入当前用户环境变量（执行后重开终端生效）
-setx USAGE_CLOUD_TOKEN "github_pat_..."
+# 第三台电脑
+python cloud_sync.py setup --token <你的Token> --machine-id laptop
 ```
 
-**第 3 步：启动看板并确认合并成功**
+执行成功会打印「已就绪：仓库 … 的数据分支 `usage-data` 已存在」。它会把 Token 和别名写入本机 `cloud-config.json`（已 gitignore）并自动创建 `usage-data` 分支（已存在则跳过）。显式配置了 Token 时会立即开启同步，无需等待推送权限探测。
 
-每台电脑照常双击 `start.bat`，或运行 `python server.py`。看页面右上角状态栏：
+不想把 Token 写进文件？`setup` 时不传 `--token`，改为设置环境变量 `USAGE_CLOUD_TOKEN`（优先级高于配置文件和 git 凭证）：
 
-- 显示 **`云端 1 台合计`** → 本机云同步已开启（其它电脑还没上传或还没拉到）。
-- 变成 **`云端 2 台合计`**（或 3 台）→ **跨机合并已生效**，卡片、图表和表格展示的就是各机加总后的结果。
-- **鼠标悬停**在状态栏文字上，可查看「本机标识、参与合并的电脑列表、最近拉取/上传时间」。
-- 点击右上角 **`⟳ 刷新`**：立即强制本机重扫，并在后台马上触发一轮上传和拉取（状态栏短暂显示「同步中…」）。
-- **不开浏览器也会自动同步**：只要 `server.py` 进程开着，后台默认每 5 分钟上传一次本机数据、每 2 分钟拉取一次其它机器的数据。
+```powershell
+$env:USAGE_CLOUD_TOKEN = "github_pat_..."          # 当前 PowerShell 窗口临时生效
+setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重开终端）
+```
+
+**3. 启动看板确认**
+
+照常 `start.bat` 启动后，看右上角状态栏变成「云端 N 台合计」即合并成功（点 `⟳ 刷新` 可立即触发一轮后台同步）。
 
 ### 不开看板也想定时上报（例如公司电脑挂机）
 
@@ -123,7 +130,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."
 
 ### 配置文件 `cloud-config.json` 详解
 
-就在项目根目录下（已加入 `.gitignore`，不会被提交）。所有字段都有默认值，最小配置只需 `token` 一项：
+就在项目根目录下（已加入 `.gitignore`，不会被提交）。所有字段都有默认值，最小配置甚至可以是 `{}`（走 git 凭证自动复用）；手动指定 Token 时只需写 `token`：
 
 ```json
 {
@@ -137,7 +144,8 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."
 }
 ```
 
-- `token`：GitHub PAT。环境变量 `USAGE_CLOUD_TOKEN` 存在时优先用环境变量（此时配置文件里可以不写 `token`）。
+- `token`：GitHub PAT（可选）。优先级：环境变量 `USAGE_CLOUD_TOKEN` > 配置文件 `token` > 自动复用本机 git 凭证。
+- `autoGitCredential`：默认 `true`，允许在没有显式 Token 时复用本机 git 凭证（并先验证推送权限）。设为 `false` 可关闭该复用。
 - `machineId`：本机别名，决定云端文件路径 `machines/<machineId>.json`。**每台电脑必须不同**；不写时自动生成随机别名 `pc-xxxxxxxx` 并稳定保存在配置文件中（不用真实电脑名或用户名）。
 - `owner` / `repo` / `branch`：默认 `silzhan` / `agent-usage` / `usage-data`，一般不用改。
 - `pushIntervalSec` / `pullIntervalSec`：自动上传 / 拉取间隔（秒），最小分别限制为 30 / 20 秒。
