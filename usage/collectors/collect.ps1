@@ -372,7 +372,18 @@ $saveObj = [ordered]@{ version = $StateVersion; files = [pscustomobject]$save }
 # Depth must stay well above the nesting: roots -> days -> day -> byModel -> model -> fields
 # needs 6 exactly, so the old -Depth 6 had zero headroom and would have emitted the string
 # "System.Collections.Hashtable", which the front end iterates as 28 bogus character models.
-[System.IO.File]::WriteAllText($StatePath, ($saveObj | ConvertTo-Json -Depth 10 -Compress), (New-Object System.Text.UTF8Encoding($false)))
+$stateDir = Split-Path $StatePath -Parent
+if ($stateDir -and -not (Test-Path $stateDir)) { New-Item -ItemType Directory -Path $stateDir -Force | Out-Null }
+$tmpState = "$StatePath.tmp"
+$jsonText = $saveObj | ConvertTo-Json -Depth 10 -Compress
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($tmpState, $jsonText, $utf8NoBom)
+try {
+  if (Test-Path $StatePath) { [System.IO.File]::Replace($tmpState, $StatePath, $null) }
+  else { [System.IO.File]::Move($tmpState, $StatePath) }
+} catch {
+  [System.IO.File]::WriteAllText($StatePath, $jsonText, $utf8NoBom)
+}
 
 [pscustomobject]@{
   generatedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')

@@ -8,18 +8,66 @@ import json
 import math
 import os
 import re
+import shutil
+import threading
 import time
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Runtime file paths (step 1: still in repo root; moved to .state/ in step 3).
-CACHE_PATH = os.path.join(ROOT_DIR, "cache.json")
-FILES_STATE_PATH = os.path.join(ROOT_DIR, "files-state.json")
-CB_TRACES_STATE_PATH = os.path.join(ROOT_DIR, "codebuddy-traces-state.json")
-CLOUD_CONFIG_PATH = os.path.join(ROOT_DIR, "cloud-config.json")
-LEDGER_PATH = os.path.join(ROOT_DIR, "usage-ledger.json")
-REMOTE_CACHE_PATH = os.path.join(ROOT_DIR, "cloud-remote-cache.json")
-SERVER_LOG_PATH = os.path.join(ROOT_DIR, "server.log")
+# Runtime state lives in .state/ (gitignored); legacy root files are migrated in on first run.
+STATE_DIR = os.path.join(ROOT_DIR, ".state")
+CACHE_PATH = os.path.join(STATE_DIR, "cache.json")
+FILES_STATE_PATH = os.path.join(STATE_DIR, "files-state.json")
+CB_TRACES_STATE_PATH = os.path.join(STATE_DIR, "codebuddy-traces-state.json")
+CLOUD_CONFIG_PATH = os.path.join(STATE_DIR, "cloud-config.json")
+LEDGER_PATH = os.path.join(STATE_DIR, "usage-ledger.json")
+REMOTE_CACHE_PATH = os.path.join(STATE_DIR, "cloud-remote-cache.json")
+SERVER_LOG_PATH = os.path.join(STATE_DIR, "server.log")
+
+LEGACY_STATE_NAMES = (
+    "cache.json", "files-state.json", "codebuddy-traces-state.json",
+    "cloud-config.json", "usage-ledger.json", "cloud-remote-cache.json", "server.log",
+)
+
+_migrate_lock = threading.Lock()
+_default_migrated = False
+
+
+def migrate_state_files(state_dir=None, root_dir=None):
+    """Move legacy runtime JSON/log files into .state/ preserving bytes and file mtimes.
+
+    Never overwrites an existing destination: if both exist, the legacy root file is
+    renamed to legacy-<name> inside state_dir so no data is ever lost or silently deleted.
+    Returns list of (legacy_name, destination_path) moved. Idempotent.
+    """
+    root = ROOT_DIR if root_dir is None else root_dir
+    sdir = STATE_DIR if state_dir is None else state_dir
+    moved = []
+    with _migrate_lock:
+        for name in LEGACY_STATE_NAMES:
+            old = os.path.join(root, name)
+            if not os.path.isfile(old):
+                continue
+            os.makedirs(sdir, exist_ok=True)
+            dst = os.path.join(sdir, name)
+            if os.path.exists(dst):
+                dst = os.path.join(sdir, "legacy-" + name)
+                if os.path.exists(dst):
+                    dst = dst + "." + str(int(time.time()))
+            try:
+                shutil.move(old, dst)
+                moved.append((name, dst))
+            except OSError:
+                pass
+    return moved
+
+
+def ensure_default_state_migrated():
+    """Run default repo-root -> .state migration once per process (only for default paths)."""
+    global _default_migrated
+    if not _default_migrated:
+        migrate_state_files()
+        _default_migrated = True
 
 # Sources hidden from the dashboard by request (2026-10-18): still collected,
 # just dropped from the payload. Delete a key to bring its tab back.

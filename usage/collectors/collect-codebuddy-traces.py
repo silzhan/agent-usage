@@ -176,6 +176,9 @@ def _load_state():
 
 
 def _save_state(st):
+    d = os.path.dirname(os.path.abspath(core.CB_TRACES_STATE_PATH))
+    if d and not os.path.isdir(d):
+        os.makedirs(d, exist_ok=True)
     tmp = core.CB_TRACES_STATE_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(st, f, ensure_ascii=False, separators=(",", ":"))
@@ -183,6 +186,7 @@ def _save_state(st):
 
 
 def main():
+    core.ensure_default_state_migrated()
     st = _load_state()
     completions = st["completions"]  # key -> [day, model, in, out]; never pruned
     files = st.setdefault("files", {})

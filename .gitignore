@@ -1,14 +1,5 @@
 # generated at runtime - local state, not committed
-cache.json
-files-state.json
-codebuddy-traces-state.json
-codebuddy-traces-state.json.tmp
+.state/
 dashboard.png
 __pycache__/
 server.log
-cloud-config.json
-cloud-config.json.tmp
-usage-ledger.json
-usage-ledger.json.tmp
-cloud-remote-cache.json
-cloud-remote-cache.json.tmp

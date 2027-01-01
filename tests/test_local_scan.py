@@ -21,13 +21,17 @@ class LocalScanTest(unittest.TestCase):
             local_scan._cache["scanning"] = False
 
     def tearDown(self):
-        self.patcher.stop()
-        self.tmp.cleanup()
-        for _ in range(50):
+        # Wait for background scan thread to finish BEFORE unpatching paths or deleting tmp dir.
+        for _ in range(60):
             with local_scan._lock:
                 if not local_scan._cache["scanning"]:
                     break
             time.sleep(0.05)
+        with local_scan._lock:
+            still_scanning = local_scan._cache["scanning"]
+        self.patcher.stop()
+        self.tmp.cleanup()
+        self.assertFalse(still_scanning, "background scan thread did not stop in time")
 
     def test_cold_start_blocks_then_warm_nonblocking(self):
         def fake_scan():

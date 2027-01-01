@@ -43,6 +43,8 @@ def cache_ts():
 
 
 def load_disk_cache(cache_path=None):
+    if cache_path is None:
+        core.ensure_default_state_migrated()
     path = core.CACHE_PATH if cache_path is None else cache_path
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -57,6 +59,7 @@ def load_disk_cache(cache_path=None):
 
 def _scan():
     """Run collect.ps1 and return parsed JSON."""
+    core.ensure_default_state_migrated()
     out = subprocess.check_output(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", COLLECT_PS1, "-StatePath", core.FILES_STATE_PATH],
         stderr=subprocess.STDOUT, timeout=300,

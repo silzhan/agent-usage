@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """Tests for canonical rules in usage.core and cross-language parity."""
 import json
 import re
@@ -68,6 +68,52 @@ class CoreRulesTest(unittest.TestCase):
         out = subprocess.check_output(["node", "-e", js], timeout=20).decode("utf-8").strip().splitlines()
         self.assertEqual(json.loads(out[0]), [core.norm_model(s) for s in samples])
         self.assertEqual(json.loads(out[1]), [core.app_of(r["key"], r["label"]) for r in roots])
+
+
+class StateMigrationTest(unittest.TestCase):
+    def test_moves_preserving_mtime_bytes_and_collision_safe(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as sdir_parent:
+            sdir = os.path.join(sdir_parent, "state")
+            fs_file = os.path.join(root, "files-state.json")
+            with open(fs_file, "w") as f:
+                f.write('{"version": 11, "files": {"keep": {"mtime": "x"}}}')
+            with open(fs_file, "rb") as fb:
+                payload_before = fb.read()
+            old_mtime = 1700000000.0
+            os.utime(fs_file, (old_mtime, old_mtime))
+
+            moved = core.migrate_state_files(state_dir=sdir, root_dir=root)
+            self.assertEqual(len(moved), 1)
+            self.assertFalse(os.path.exists(fs_file))
+            dst = os.path.join(sdir, "files-state.json")
+            self.assertTrue(os.path.exists(dst))
+            with open(dst, "rb") as fb:
+                self.assertEqual(fb.read(), payload_before)
+            self.assertAlmostEqual(os.path.getmtime(dst), old_mtime, places=3)
+
+            # idempotent: second call moves nothing
+            self.assertEqual(core.migrate_state_files(state_dir=sdir, root_dir=root), [])
+
+            # collision: never overwrite active .state file; move stale legacy aside
+            with open(fs_file, "w") as f:
+                f.write("stale-root-copy")
+            moved2 = core.migrate_state_files(state_dir=sdir, root_dir=root)
+            self.assertEqual(len(moved2), 1)
+            self.assertIn("legacy-", moved2[0][1])
+            with open(dst, "rb") as fb:
+                self.assertEqual(fb.read(), payload_before)
+            self.assertTrue(os.path.exists(moved2[0][1]))
+
+    def test_paths_live_under_state_dir_and_gitignored(self):
+        import os
+        self.assertEqual(os.path.dirname(core.CLOUD_CONFIG_PATH), core.STATE_DIR)
+        self.assertEqual(os.path.dirname(core.FILES_STATE_PATH), core.STATE_DIR)
+        self.assertTrue(os.path.basename(core.STATE_DIR) == ".state")
+        with open(os.path.join(core.ROOT_DIR, ".gitignore"), encoding="utf-8") as f:
+            gi = f.read()
+        self.assertIn(".state/", gi)
 
 
 if __name__ == "__main__":

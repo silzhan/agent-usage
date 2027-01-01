@@ -64,7 +64,7 @@ git pull
 - 鼠标悬停状态栏文字，可查看本机别名、参与合并的机器列表、最近上传/拉取时间。
 - 想知道当前这台电脑对应哪个别名：在这台电脑的项目目录运行 `python cloud_sync.py status`，看「本机 machineId」一行。
 - **界面直接看每台机器采集了多少**：开启云同步后，右上角维度按钮会多出 **`按电脑`**（在「按来源 / 按模型」旁边）。点它后，卡片、堆叠图、每日表格每一列都对应一台电脑，本机那台带「（本机）」标记并排第一；点上方工具页签（如 `CodeBuddy`）还能单独看该工具在各台电脑上的分布。
-- 想给机器显示中文名 / 好记的名字（如「公司电脑」「家里电脑」）：在这台电脑的 `cloud-config.json` 里加一行 `"machineLabel": "公司电脑"` 保存即可（免重启 `server.py`，下一轮刷新自动生效）。**它只改显示名，不改云端文件名**，不会产生多余的旧别名分片。
+- 想给机器显示中文名 / 好记的名字（如「公司电脑」「家里电脑」）：在这台电脑的 `.state/cloud-config.json` 里加一行 `"machineLabel": "公司电脑"` 保存即可（免重启 `server.py`，下一轮刷新自动生效）。**它只改显示名，不改云端文件名**，不会产生多余的旧别名分片。
 
 #### 方式二（手动 Token）：用 SSH key 拉代码、或想单独指定 Token / 别名的机器
 
@@ -129,9 +129,9 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 
 > 说明：单独在终端跑 `pull` 更新的是磁盘缓存文件 `cloud-remote-cache.json`；正在运行的 `server.py` 会在自己的下一轮自动拉取周期（默认 ≤2 分钟）内刷新内存。想立刻看到最新合并结果，点页面上的「⟳ 刷新」即可。
 
-### 配置文件 `cloud-config.json` 详解
+### 配置文件 `.state/cloud-config.json` 详解
 
-就在项目根目录下（已加入 `.gitignore`，不会被提交）。所有字段都有默认值，最小配置甚至可以是 `{}`（走 git 凭证自动复用）；手动指定 Token 时只需写 `token`：
+位于 `.state/` 目录下（已加入 `.gitignore`，不会被提交；旧版放在根目录的 `cloud-config.json` 首次运行会自动搬进 `.state/`）。所有字段都有默认值，最小配置甚至可以是 `{} `（走 git 凭证自动复用）；手动指定 Token 时只需写 `token`：
 
 ```json
 {
@@ -249,6 +249,23 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 
 ## 文件
 
+```text
+agent-usage/
+├── start.bat                     # 双击启动（照旧）
+├── server.py                     # 薄入口壳 -> usage/server.py
+├── cloud_sync.py                 # 薄入口壳 -> usage/cli.py
+├── index.html                    # 单文件前端（按来源 / 按模型 / 按电脑）
+├── usage/
+│   ├── core.py                   # 公共纯规则（norm_model、app_of、路径、原子写、.state 迁移）
+│   ├── local_scan.py             # 本机采集编排与本机缓存（只产纯本机数据）
+│   ├── server.py                 # HTTP 服务与合并输出
+│   ├── cli.py                    # 云同步命令行实现
+│   ├── collectors/               # collect.ps1 + 8 个 Python 采集脚本
+│   └── cloud/                    # ledger.py / github.py / config.py / manager.py
+├── tests/                        # python -m unittest discover -s tests -v
+└── .state/                       # 运行时配置/账本/缓存/日志（gitignore，首次运行自动迁移）
+```
+
 | 文件 / 目录 | 说明 |
 |---|---|
 | `start.bat` | 双击启动：先开浏览器再拉起根目录 `server.py`（地址写死 8765） |
@@ -265,6 +282,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 | `usage/cloud/config.py` | 云同步本地配置解析、git 凭证自动复用与本地端口解析 |
 | `usage/cloud/manager.py` | `CloudSyncManager`：后台定时上传/拉取、推送权限探测（瞬时失败自动重试）与 `machines` 分组输出 |
 | `tests/` | 标准库 `unittest` 测试（`python -m unittest discover -s tests -v`）：合并/白名单/防回退、模拟 GitHub API、分层依赖、未定义全局名静态检查、三端 `norm_model` 一致性 |
+| `.state/` | 所有本地运行时产物目录（gitignore）：`cache.json`、`files-state.json`、`codebuddy-traces-state.json`、`usage-ledger.json`、`cloud-remote-cache.json`、`cloud-config.json`、`server.log`。旧版在根目录的同名文件首次运行自动 move 迁移过来，保留字节与增量缓存 |
 
 目录依赖方向保持单向无环：
 

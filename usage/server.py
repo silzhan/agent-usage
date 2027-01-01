@@ -97,6 +97,7 @@ def _cloud_bg_loop():
 
 
 def main():
+    core.ensure_default_state_migrated()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     local_scan.load_disk_cache()
     threading.Thread(target=get_usage, daemon=True).start()

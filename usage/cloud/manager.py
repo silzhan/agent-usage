@@ -18,6 +18,8 @@ LEDGER_VERSION = core.LEDGER_VERSION
 class CloudSyncManager:
     def __init__(self, config_path=None, ledger_path=None,
                  remote_cache_path=None, client_factory=None):
+        if config_path is None:
+            core.ensure_default_state_migrated()
         self.config_path = core.CLOUD_CONFIG_PATH if config_path is None else config_path
         self.ledger_path = core.LEDGER_PATH if ledger_path is None else ledger_path
         self.remote_cache_path = core.REMOTE_CACHE_PATH if remote_cache_path is None else remote_cache_path

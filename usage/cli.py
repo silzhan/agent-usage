@@ -190,6 +190,7 @@ def _cmd_status(args):
 
 
 def main(argv=None):
+    core.ensure_default_state_migrated()
     p = argparse.ArgumentParser(description="多电脑用量云端同步（GitHub 数据分支）")
     sub = p.add_subparsers(dest="cmd")
 

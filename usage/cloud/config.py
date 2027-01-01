@@ -19,10 +19,14 @@ _atomic_write_json = core.atomic_write_json
 
 
 def read_raw_config(config_path=None):
+    if config_path is None:
+        core.ensure_default_state_migrated()
     return _read_json_file(core.CLOUD_CONFIG_PATH if config_path is None else config_path)
 
 
 def save_raw_config(cfg, config_path=None):
+    if config_path is None:
+        core.ensure_default_state_migrated()
     config_path = core.CLOUD_CONFIG_PATH if config_path is None else config_path
     d = os.path.dirname(os.path.abspath(config_path))
     if d and not os.path.isdir(d):
@@ -58,6 +62,8 @@ def _token_from_git_credential(host="github.com"):
 
 def resolve_config(config_path=None):
     """Resolve config/env/git-credential into runtime settings (token never persisted by us)."""
+    if config_path is None:
+        core.ensure_default_state_migrated()
     config_path = core.CLOUD_CONFIG_PATH if config_path is None else config_path
     raw = read_raw_config(config_path)
     token = (os.environ.get("USAGE_CLOUD_TOKEN") or os.environ.get("GITHUB_TOKEN")
