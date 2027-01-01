@@ -507,8 +507,12 @@ class GitHubClient:
         """Create an orphan data branch if missing; never touches local git or main."""
         if self.branch_exists(branch):
             return True
-        # Preferred: orphan branch with an empty root tree (no code files on data branch).
-        st1, tree = self._request("POST", self._repo_path("/git/trees"), {"tree": []})
+        # Preferred: orphan branch whose tree only holds machines/.gitkeep (no code files).
+        # Note GitHub rejects {"tree": []} with 422 "Invalid tree info", so seed one tiny file.
+        st1, tree = self._request("POST", self._repo_path("/git/trees"), {
+            "tree": [{"path": "machines/.gitkeep", "mode": "100644", "type": "blob",
+                      "content": "Machine usage shards live in machines/<machineId>.json.\n"}],
+        })
         if 200 <= st1 < 300 and isinstance(tree, dict) and tree.get("sha"):
             st2, commit = self._request("POST", self._repo_path("/git/commits"), {
                 "message": "chore: init %s branch for usage shards" % branch,
