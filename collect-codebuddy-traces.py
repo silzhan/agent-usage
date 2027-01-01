@@ -27,6 +27,7 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
+from usage.core import norm_model
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -36,24 +37,11 @@ TRACE_DIR = os.path.join(os.path.expanduser("~"), ".codebuddy", "traces")
 STATE_PATH = os.path.join(BASE_DIR, "codebuddy-traces-state.json")
 STATE_VERSION = 1
 
-_MODEL_DATE_RE = re.compile(r"(-[a-z]{1,4})?-[0-9]{4,8}$")
-_MODEL_TAIL_RE = re.compile(r"[-_.]+$")
 # Auxiliary LLM calls are not written as assistant usage in session .jsonl; exclude them
 # so trace-backfilled days use the exact same scope as transcript-covered days.
 _AUX_PURPOSES = frozenset({"prompt_suggestion", "conversation_topic", "summary"})
 
 
-def norm_model(s):
-    """Byte-identical to NormModel in collect.ps1 and norm_model in the other collectors."""
-    t = ("" if s is None else str(s)).strip().lower()
-    if not t or t == "<synthetic>":
-        return "unknown"
-    i = t.rfind("/")
-    if i >= 0:
-        t = t[i + 1:]
-    t = _MODEL_DATE_RE.sub("", t)
-    t = _MODEL_TAIL_RE.sub("", t)
-    return t if t and t != "<synthetic>" else "unknown"
 
 
 def _day_from_created(created):

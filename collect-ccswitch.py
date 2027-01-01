@@ -15,6 +15,7 @@ import re
 import sqlite3
 import sys
 from datetime import datetime
+from usage.core import norm_model
 
 # Windows Python 3.8 defaults stdout to GBK; force UTF-8 so server.py can decode it
 if hasattr(sys.stdout, "reconfigure"):
@@ -29,21 +30,8 @@ APPS = {
 
 # Must stay byte-identical in behaviour to NormModel in collect.ps1 and normModel in
 # index.html -- changing this also means bumping $StateVersion there.
-_MODEL_DATE_RE = re.compile(r"(-[a-z]{1,4})?-[0-9]{4,8}$")
-_MODEL_TAIL_RE = re.compile(r"[-_.]+$")
 
 
-def norm_model(s):
-    """`xiaomi/mimo-v2.5-pro` -> `mimo-v2.5-pro`, `deepseek-v4-flash-ga-260731` -> `deepseek-v4-flash`."""
-    t = ("" if s is None else str(s)).strip().lower()
-    if not t or t == "<synthetic>":
-        return "unknown"
-    i = t.rfind("/")
-    if i >= 0:
-        t = t[i + 1:]
-    t = _MODEL_DATE_RE.sub("", t)
-    t = _MODEL_TAIL_RE.sub("", t)
-    return t if t and t != "<synthetic>" else "unknown"
 
 
 def main():

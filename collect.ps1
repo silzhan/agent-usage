@@ -21,8 +21,8 @@ $OutText = 0.489; $OutThink = 0.245; $OutTool = 0.447
 $StateVersion = 11  # bump when estimation logic changes (invalidates old cache)
 $StatePath = Join-Path $PSScriptRoot 'files-state.json'
 
-# Must stay behaviourally identical to normModel() in index.html and norm_model() in
-# collect-ccswitch.py. Changing it means bumping $StateVersion (full rescan).
+# Canonical rule lives in usage/core.py norm_model (parity enforced by tests/test_core.py).
+# Changing behaviour here also means bumping $StateVersion (full rescan).
 function NormModel([string]$s) {
   $t = "$s".Trim().ToLower()                          # "$s" turns $null into ''
   if ($t -eq '' -or $t -eq '<synthetic>') { return 'unknown' }

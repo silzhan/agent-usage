@@ -52,6 +52,7 @@ import os
 import re
 import sys
 from datetime import datetime
+from usage.core import norm_model
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -60,23 +61,10 @@ SESSIONS = os.path.join(os.path.expanduser("~"), ".kiro", "sessions", "cli")
 DEFAULT_WINDOW = 200000
 CONV = 0.32  # chars -> tokens, same coefficient as the Qoder estimate
 
-_MODEL_DATE_RE = re.compile(r"(-[a-z]{1,4})?-[0-9]{4,8}$")
-_MODEL_TAIL_RE = re.compile(r"[-_.]+$")
 _DAY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 _TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$")
 
 
-def norm_model(s):
-    """Byte-identical to NormModel in collect.ps1 and norm_model in the other collectors."""
-    t = ("" if s is None else str(s)).strip().lower()
-    if not t or t == "<synthetic>":
-        return "unknown"
-    i = t.rfind("/")
-    if i >= 0:
-        t = t[i + 1:]
-    t = _MODEL_DATE_RE.sub("", t)
-    t = _MODEL_TAIL_RE.sub("", t)
-    return t if t and t != "<synthetic>" else "unknown"
 
 
 def live_model(s):

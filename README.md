@@ -141,6 +141,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
   "owner": "silzhan",
   "repo": "agent-usage",
   "branch": "usage-data",
+  "localPort": 8765,
   "pushIntervalSec": 300,
   "pullIntervalSec": 120
 }
@@ -152,6 +153,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 - `machineId`：本机别名，决定云端文件路径 `machines/<machineId>.json`。**每台电脑必须不同**；不写时自动生成随机别名 `pc-xxxxxxxx` 并稳定保存在配置文件中（不用真实电脑名或用户名）。
 - `owner` / `repo` / `branch`：默认 `silzhan` / `agent-usage` / `usage-data`，一般不用改。
 - `pushIntervalSec` / `pullIntervalSec`：自动上传 / 拉取间隔（秒），最小分别限制为 30 / 20 秒。
+- `localPort`：本机 `server.py` 端口（默认 8765），仅当 `cloud_sync.py push` 需要请求本地服务时用；也可命令行加 `--port` 临时指定。
 - `enabled`：设为 `false` 可临时关闭云同步，回到纯本机模式（保留 Token 和本地账本不删）。
 - **改完配置文件无需重启 `server.py`**：后台会检测配置文件修改时间变化并自动重新加载。
 
@@ -259,6 +261,9 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 | `collect-antigravity.py` | 读取 Antigravity CLI 的会话库（`~\.gemini\antigravity-cli\conversations\*.db` 的真实 per-request usage，`mode=ro` 打开） |
 | `collect-codebuddy-traces.py` | 读取 CodeBuddy traces（`~\.codebuddy\traces` 下 jsonl）generation span 的 chat.completion 真实 usage，按 completion id 去重并剔除辅助调用（标题/输入建议/摘要）；持久化到 `codebuddy-traces-state.json`，源 trace 被清理后仍保留 |
 | `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
+| `usage/core.py` | 公共纯规则与常量：`norm_model`、`app_of` 页签归类、`HIDDEN_SOURCE_KEYS`、异常类型（只依赖标准库，不被反向依赖） |
+| `usage/local_scan.py` | 本机采集编排与本机缓存（调用 `collect.ps1` 和各 Python 采集器、本机去重、非阻塞刷新；只产纯本机数据） |
+| `tests/` | 标准库 `unittest` 单元测试（含 Python / PowerShell / JS 三端 `norm_model` 一致性校验）；运行 `python -m unittest discover -s tests -v` |
 | `cloud_sync.py` | 多电脑云端汇总：本机峰值账本、白名单分片合并、GitHub Contents API 读写与 `setup`/`push`/`pull`/`status` 命令 |
 | `cloud-config.json` | 云同步本机配置（Token、machineId 等，自动生成/手动创建，已 gitignore） |
 | `usage-ledger.json` | 云同步本机聚合账本（按来源/天/模型累计历史峰值，防本地转录清理回退，已 gitignore） |

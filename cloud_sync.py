@@ -33,70 +33,50 @@ import urllib.request
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(BASE_DIR, "cloud-config.json")
-LEDGER_PATH = os.path.join(BASE_DIR, "usage-ledger.json")
-REMOTE_CACHE_PATH = os.path.join(BASE_DIR, "cloud-remote-cache.json")
-LOCAL_SERVER_URL = "http://127.0.0.1:8765"
+from usage import core
+from usage import local_scan
+
+CloudError = core.CloudError
+BranchNotFoundError = core.BranchNotFoundError
 
 DEFAULT_OWNER = "silzhan"
 DEFAULT_REPO = "agent-usage"
 DEFAULT_BRANCH = "usage-data"
-LEDGER_VERSION = 1
-SHARD_VERSION = 1
-MAX_FILE_BYTES = 900000  # Contents API handles files < 1 MB via base64 content
-
-INT_FIELDS = ("requests", "inTokens", "outTokens", "realTokens", "estTokens")
-MODEL_INT_FIELDS = ("requests", "inTokens", "outTokens")
-
-KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-MACHINE_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-REPO_PART_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
-BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_/-]{0,100}$")
-
-
-class CloudError(Exception):
-    pass
-
-
-class BranchNotFoundError(CloudError):
-    pass
+DEFAULT_LOCAL_PORT = core.DEFAULT_LOCAL_PORT
+LEDGER_VERSION = core.LEDGER_VERSION
+SHARD_VERSION = core.SHARD_VERSION
+MAX_FILE_BYTES = core.MAX_FILE_BYTES
+INT_FIELDS = core.INT_FIELDS
+MODEL_INT_FIELDS = core.MODEL_INT_FIELDS
+KEY_RE = core.KEY_RE
+MACHINE_RE = core.MACHINE_RE
+DAY_RE = core.DAY_RE
+REPO_PART_RE = core.REPO_PART_RE
+BRANCH_RE = core.BRANCH_RE
 
 
 def _now_str():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return core.now_str()
 
 
 def _num(v, is_float=False):
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
-        return 0.0 if is_float else 0
-    return round(float(v), 4) if is_float else int(v)
+    return core.num_value(v, is_float)
 
 
 def _atomic_write_json(path, obj, indent=None):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=indent,
-                  separators=None if indent else (",", ":"))
-        f.write("\n" if indent else "")
-    os.replace(tmp, path)
+    return core.atomic_write_json(path, obj, indent)
 
 
 def _read_json_file(path):
-    try:
-        with open(path, encoding="utf-8-sig") as f:
-            v = json.load(f)
-        return v if isinstance(v, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return core.read_json_file(path)
 
 
-def read_raw_config(config_path=CONFIG_PATH):
-    return _read_json_file(config_path)
+def read_raw_config(config_path=None):
+    return _read_json_file(core.CLOUD_CONFIG_PATH if config_path is None else config_path)
 
 
-def save_raw_config(cfg, config_path=CONFIG_PATH):
+def save_raw_config(cfg, config_path=None):
+    config_path = core.CLOUD_CONFIG_PATH if config_path is None else config_path
     d = os.path.dirname(os.path.abspath(config_path))
     if d and not os.path.isdir(d):
         os.makedirs(d, exist_ok=True)
@@ -129,8 +109,9 @@ def _token_from_git_credential(host="github.com"):
     return ""
 
 
-def resolve_config(config_path=CONFIG_PATH):
+def resolve_config(config_path=None):
     """Resolve config/env/git-credential into runtime settings (token never persisted by us)."""
+    config_path = core.CLOUD_CONFIG_PATH if config_path is None else config_path
     raw = read_raw_config(config_path)
     token = (os.environ.get("USAGE_CLOUD_TOKEN") or os.environ.get("GITHUB_TOKEN")
              or raw.get("token") or "").strip()
@@ -166,12 +147,14 @@ def resolve_config(config_path=CONFIG_PATH):
     mlabel = "".join(ch for ch in str(raw.get("machineLabel") or "") if ord(ch) >= 32).strip()[:24]
     push_iv = max(30, _safe_int(raw.get("pushIntervalSec"), 300))
     pull_iv = max(20, _safe_int(raw.get("pullIntervalSec"), 120))
+    local_port = _safe_int(raw.get("localPort") or os.environ.get("USAGE_LOCAL_PORT"), 8765)
     enabled = bool(token) and raw.get("enabled", True) is not False and not err
     return {
         "enabled": enabled,
         "token": token,
         "tokenSource": token_source,
         "machineLabel": mlabel,
+        "localPort": local_port if 1 <= local_port <= 65535 else 8765,
         "owner": owner,
         "repo": repo,
         "branch": branch,
@@ -186,8 +169,8 @@ def resolve_config(config_path=CONFIG_PATH):
 # Ledger & shard math (pure functions)
 # ---------------------------------------------------------------------------
 
-def load_ledger(path=LEDGER_PATH):
-    st = _read_json_file(path)
+def load_ledger(path=None):
+    st = _read_json_file(core.LEDGER_PATH if path is None else path)
     if st.get("version") == LEDGER_VERSION and isinstance(st.get("sources"), dict):
         return {"version": LEDGER_VERSION, "sources": st["sources"]}
     return {"version": LEDGER_VERSION, "sources": {}}
@@ -206,14 +189,14 @@ def _max_into(dst, src, fields, is_float=False):
     return changed
 
 
-def update_ledger(ledger, roots, hidden_keys=()):
+def update_ledger(ledger, roots, hidden_keys=None):
     """Fold one local scan's roots into ledger using per-counter historical MAX.
 
     Days/models absent from the current scan are NEVER removed: once a local source file
     is cleaned up, previously recorded days stay in the ledger (and in cloud history).
     Returns True when the ledger changed.
     """
-    hidden = set(hidden_keys or ())
+    hidden = set(core.HIDDEN_SOURCE_KEYS if hidden_keys is None else hidden_keys)
     sources = ledger.setdefault("sources", {})
     changed = False
     for r in roots or []:
@@ -330,13 +313,13 @@ def ledger_to_shard(ledger, machine_id, updated_at=None, machine_label=None):
     return out
 
 
-def merge_shards(shards, hidden_keys=()):
+def merge_shards(shards, hidden_keys=None):
     """Sum usage across DIFFERENT machines' shards per (key, day, model).
 
     Caller is responsible for deduplicating same-machine entries before passing shards in
     (i.e. pass at most one shard per machine). Builds brand-new dicts, never aliases inputs.
     """
-    hidden = set(hidden_keys or ())
+    hidden = set(core.HIDDEN_SOURCE_KEYS if hidden_keys is None else hidden_keys)
     acc = {}
     for s in shards or []:
         if not isinstance(s, dict) or not isinstance(s.get("sources"), dict):
@@ -419,6 +402,7 @@ def merge_shards(shards, hidden_keys=()):
         r = {
             "key": key,
             "label": a["label"],
+            "app": core.app_of(key, a["label"]),
             "sessions": None,
             "real": a["real"],
             "requests": sum(d["requests"] for d in days_out),
@@ -671,11 +655,11 @@ def pull_shards(client, branch):
 # ---------------------------------------------------------------------------
 
 class CloudSyncManager:
-    def __init__(self, config_path=CONFIG_PATH, ledger_path=LEDGER_PATH,
-                 remote_cache_path=REMOTE_CACHE_PATH, client_factory=None):
-        self.config_path = config_path
-        self.ledger_path = ledger_path
-        self.remote_cache_path = remote_cache_path
+    def __init__(self, config_path=None, ledger_path=None,
+                 remote_cache_path=None, client_factory=None):
+        self.config_path = core.CLOUD_CONFIG_PATH if config_path is None else config_path
+        self.ledger_path = core.LEDGER_PATH if ledger_path is None else ledger_path
+        self.remote_cache_path = core.REMOTE_CACHE_PATH if remote_cache_path is None else remote_cache_path
         self.client_factory = client_factory or (
             lambda cfg: GitHubClient(cfg["token"], cfg["owner"], cfg["repo"]))
         self._lock = threading.RLock()
@@ -821,7 +805,7 @@ class CloudSyncManager:
         except OSError:
             pass
 
-    def combine(self, local_data, force=False, hidden_keys=()):
+    def combine(self, local_data, force=False, hidden_keys=None):
         """Merge local ledger + cached remote shards; schedule due background push/pull."""
         cfg = self._current_config()
         if not cfg["enabled"] or local_data is None:
@@ -910,32 +894,38 @@ class CloudSyncManager:
 # Standalone CLI (works without browser open; scheduled tasks can call push)
 # ---------------------------------------------------------------------------
 
-def _fetch_local_from_server(url=LOCAL_SERVER_URL + "/api/usage?local=1"):
+def local_base_url(port=None):
+    if port is None:
+        port = resolve_config().get("localPort", DEFAULT_LOCAL_PORT)
+    return "http://127.0.0.1:%s" % int(port)
+
+
+def _fetch_local_from_server(url=None, port=None):
+    url = url or (local_base_url(port) + "/api/usage?local=1")
     req = urllib.request.Request(url, headers={"User-Agent": "agent-usage-cloud-sync"})
     with urllib.request.urlopen(req, timeout=180) as resp:
         d = json.loads(resp.read().decode("utf-8-sig"))
     if not isinstance(d, dict) or d.get("localOnly") is not True or not isinstance(d.get("roots"), list):
-        raise CloudError("本机 8765 端口运行的 server.py 不支持 ?local=1（可能是旧进程）。"
+        raise CloudError("本机 server.py 不支持 ?local=1（可能是旧进程）。"
                          "请先重启 server.py 再推送，或加 --scan 独立扫描。")
     return d
 
 
 def _scan_direct_local():
-    import server
-    data, _ = server.get_local_usage(force=True)
+    data, _ = local_scan.get_local_usage(force=True)
     for _ in range(90):
         if data is not None:
             return data
         time.sleep(2)
-        data, _ = server.get_local_usage(force=False)
+        data, _ = local_scan.get_local_usage(force=False)
     raise CloudError("本地扫描超时未完成")
 
 
-def get_local_payload_for_push(scan_direct=False):
+def get_local_payload_for_push(scan_direct=False, local_port=None):
     if scan_direct:
         return _scan_direct_local()
     try:
-        return _fetch_local_from_server()
+        return _fetch_local_from_server(port=local_port)
     except urllib.error.URLError as e:
         if isinstance(getattr(e, "reason", None), ConnectionRefusedError):
             return _scan_direct_local()
@@ -945,7 +935,7 @@ def get_local_payload_for_push(scan_direct=False):
 
 
 def _print_token_help():
-    print("未配置 GitHub Token。步骤：")
+    print("未找到可用 GitHub 凭证（本机 git 凭证和配置文件均无 Token）。步骤：")
     print("  1. GitHub 网页 -> Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens")
     print("  2. Repository access 选 Only select repositories -> %s/%s" % (DEFAULT_OWNER, DEFAULT_REPO))
     print("  3. Permissions -> Repository permissions -> Contents 设为 Read and write，生成 Token")
@@ -1002,15 +992,15 @@ def _cmd_push(args):
             _print_token_help()
         return 2
     try:
-        local = get_local_payload_for_push(scan_direct=args.scan)
-        hk = _hidden_keys()
+        local = get_local_payload_for_push(scan_direct=args.scan, local_port=args.port)
+        hk = core.HIDDEN_SOURCE_KEYS
         ledger = load_ledger()
         update_ledger(ledger, local.get("roots") or [], hidden_keys=hk)
         client = GitHubClient(cfg["token"], cfg["owner"], cfg["repo"])
         old_self = fetch_remote_self_shard(client, cfg["branch"], cfg["machineId"])
         if old_self:
             update_ledger(ledger, merge_shards([old_self], hidden_keys=hk), hidden_keys=hk)
-        _atomic_write_json(LEDGER_PATH, ledger)
+        _atomic_write_json(core.LEDGER_PATH, ledger)
         shard = ledger_to_shard(ledger, cfg["machineId"], machine_label=cfg.get("machineLabel"))
         size, csha, path = push_shard(client, cfg["branch"], cfg["machineId"], shard)
         print("已上传 %s（%.1f KB，commit %s），包含 %d 个来源。"
@@ -1021,14 +1011,6 @@ def _cmd_push(args):
         return 1
 
 
-def _hidden_keys():
-    try:
-        import server
-        return getattr(server, "HIDDEN_SOURCE_KEYS", set())
-    except Exception:
-        return {"ccs-opencode"}
-
-
 def _cmd_pull(args):
     cfg = resolve_config()
     if not cfg["token"]:
@@ -1037,7 +1019,7 @@ def _cmd_pull(args):
     client = GitHubClient(cfg["token"], cfg["owner"], cfg["repo"])
     try:
         remote, warns = pull_shards(client, cfg["branch"])
-        _atomic_write_json(REMOTE_CACHE_PATH, {"version": 1, "shards": remote})
+        _atomic_write_json(core.REMOTE_CACHE_PATH, {"version": 1, "shards": remote})
     except (CloudError, OSError) as e:
         print("拉取失败: %s" % e)
         return 1
@@ -1060,13 +1042,13 @@ def _cmd_status(args):
     cfg = resolve_config()
     ledger = load_ledger()
     days = {day for src in ledger["sources"].values() for day in (src.get("days") or {})}
-    cache = _read_json_file(REMOTE_CACHE_PATH)
+    cache = _read_json_file(core.REMOTE_CACHE_PATH)
     remote = cache.get("shards") if isinstance(cache.get("shards"), dict) else {}
     print("云端配置: %s" % ("已启用" if cfg["enabled"] else "未启用（本机独立模式）"))
     if cfg.get("configError"):
         print("配置错误: %s" % cfg["configError"])
     print("仓库/分支: %s/%s @ %s" % (cfg["owner"], cfg["repo"], cfg["branch"]))
-    mid_disp = cfg["machineId"] if (cfg["token"] or os.path.exists(CONFIG_PATH)) else "（首次同步时自动生成或用 --machine-id 指定）"
+    mid_disp = cfg["machineId"] if (cfg["token"] or os.path.exists(core.CLOUD_CONFIG_PATH)) else "（首次同步时自动生成或用 --machine-id 指定）"
     src_label = {"explicit": "配置文件/环境变量", "credential": "本机 git 凭证自动复用（不落盘）"}.get(cfg.get("tokenSource"), "无")
     print("本机 machineId: %s，Token 来源: %s" % (mid_disp, src_label))
     print("本机账本: %d 个来源，%d 个日期" % (len(ledger["sources"]), len(days)))
@@ -1093,6 +1075,7 @@ def main(argv=None):
 
     sp = sub.add_parser("push", help="立即把本机用量账本上传到云端自己名下")
     sp.add_argument("--scan", action="store_true", help="不经过本地 server.py，直接独立扫描本机")
+    sp.add_argument("--port", type=int, help="本地 server.py 端口（默认读配置 localPort 或 8765）")
     sp.set_defaults(fn=_cmd_push)
 
     sp = sub.add_parser("pull", help="立即拉取所有机器分片到本地缓存并打印摘要")

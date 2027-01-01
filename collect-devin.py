@@ -29,28 +29,16 @@ import re
 import sqlite3
 import sys
 from datetime import datetime
+from usage.core import norm_model
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 DB_PATH = os.path.join(os.environ.get("APPDATA", ""), "devin", "cli", "sessions.db")
 
-_MODEL_DATE_RE = re.compile(r"(-[a-z]{1,4})?-[0-9]{4,8}$")
-_MODEL_TAIL_RE = re.compile(r"[-_.]+$")
 _DAY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 
 
-def norm_model(s):
-    """Byte-identical to NormModel in collect.ps1 and norm_model in the other collectors."""
-    t = ("" if s is None else str(s)).strip().lower()
-    if not t or t == "<synthetic>":
-        return "unknown"
-    i = t.rfind("/")
-    if i >= 0:
-        t = t[i + 1:]
-    t = _MODEL_DATE_RE.sub("", t)
-    t = _MODEL_TAIL_RE.sub("", t)
-    return t if t and t != "<synthetic>" else "unknown"
 
 
 def utc_day(s):

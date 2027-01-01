@@ -316,6 +316,7 @@ function* eachDay(from,to){ let s=from; while(s<=to){ yield s; s=addDays(s,1); }
 
 // ---- app family grouping for tabs ----
 function appOf(r){
+  if (r.app) return r.app;   // canonical grouping computed by backend (usage/core.py)
   const l = r.label;
   // SQLite roots carry Chinese/short labels, so key on the stable id instead of the label
   if (r.key === 'qoder-ide') return 'Qoder 桌面端';
