@@ -26,6 +26,9 @@ SERVER_LOG_PATH = os.path.join(ROOT_DIR, "server.log")
 HIDDEN_SOURCE_KEYS = {"ccs-opencode"}
 
 DEFAULT_LOCAL_PORT = 8765
+DEFAULT_OWNER = "silzhan"
+DEFAULT_REPO = "agent-usage"
+DEFAULT_BRANCH = "usage-data"
 LEDGER_VERSION = 1
 SHARD_VERSION = 1
 MAX_FILE_BYTES = 900000  # Contents API handles files < 1 MB via base64 content
@@ -112,6 +115,9 @@ def now_str():
 
 
 def atomic_write_json(path, obj, indent=None):
+    d = os.path.dirname(os.path.abspath(path))
+    if d and not os.path.isdir(d):
+        os.makedirs(d, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=indent,

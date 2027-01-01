@@ -26,7 +26,7 @@ class CoreRulesTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("powershell"), "powershell not installed")
     def test_powershell_norm_model_parity(self):
-        with open(core.os.path.join(core.ROOT_DIR, "collect.ps1"), encoding="utf-8-sig") as f:
+        with open(core.os.path.join(core.ROOT_DIR, "usage", "collectors", "collect.ps1"), encoding="utf-8-sig") as f:
             text = f.read()
         m = re.search(r"function NormModel\(\[string\]\$s\)\s*\{.*?\n\}", text, re.S)
         self.assertIsNotNone(m, "NormModel block not found in collect.ps1")

@@ -24,7 +24,7 @@ python server.py [端口]     # 默认 8765
 也可以单独跑命令行版：
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File usage/collectors/collect.ps1
 ```
 
 输出 JSON（总量 + 按天分布）。
@@ -227,7 +227,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 真名也不在 `~\.qoder\.models\<uid>\catalog-v6` 里（那份是加密的：base64 解出 67,445 字节，无 gzip/zlib 头）。
 
 可用的明文来源是 **`~\.qoder{,-cn}\.auth\dynamic-texts.json`**——模型选择器的界面文案，
-路径 `locales.<en|zh-CN>["modelSelector.item.<别名>"]`。`server.py` 读它并随 payload 返回 `modelNames`，
+路径 `locales.<en|zh-CN>["modelSelector.item.<别名>"]`。`usage/local_scan.py` 读它并随 payload 返回 `modelNames`，
 `index.html` 在渲染时映射，**不进缓存、不改 `$StateVersion`、不需要重扫**。
 
 - 两份 bundle 的 namespace 不同（`qoder-ide` 1.0.322 / `qoder-cli` 1.0.9），取并集 32 条；冲突按文件 mtime 新的赢
@@ -235,7 +235,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 - **按产品名分桶会合并同一模型**：cc-switch 记 `glm-5.3-flash`、Qoder 转录记 `gfmodel`，映射后是同一个模型，
   合成一行（实测 424,374,880 = 297,353,704 + 127,021,176）。全量数据里共 4 组会合并：
   `glm-5.3-flash`、`glm-5.2`、`deepseek-v4-pro`、`deepseek-flash`。图例和卡片用浅色标出贡献了哪些别名。
-- **手动补充映射**（`server.py` 的 `MODEL_ALIAS_FIXUPS`，2026-10-18 起）：AtomCode 把 GLM-5.3-Flash 记成
+- **手动补充映射**（`usage/local_scan.py` 的 `MODEL_ALIAS_FIXUPS`，2026-10-18 起）：AtomCode 把 GLM-5.3-Flash 记成
   `glm5.3-flash`（glm 后少一个连字符），映射到同一产品名后与 cc-switch / ZCode / Qoder 的记录合并成一行。
   再遇到同类跨来源拼写差异，往这个 dict 加一条即可——同样是展示层生效、无需重扫。
 - ⚠️ **档位不是模型**：`efficient` / `lite` / `ultimate` / `auto` / `performance` / `fast` 是"经济/轻量/极致/自动"档位，
@@ -249,30 +249,31 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 
 ## 文件
 
-| 文件 | 说明 |
+| 文件 / 目录 | 说明 |
 |---|---|
-| `collect.ps1` | 扫描转录文件（Qoder 国际/国内 + Claude Code 本地 + CodeBuddy / WorkBuddy / Cline / Reasonix），输出 JSON |
-| `collect-ccswitch.py` | 读取 cc-switch SQLite 数据库的日聚合用量（真实 token + 美元成本） |
-| `collect-sqlite.py` | 读取 SQLite 直存的来源（ZCode `~\.zcode\cli\db\db.sqlite`、Qoder 桌面端 `%APPDATA%\Qoder\...\local.db`），全部以 `mode=ro` 打开 |
-| `collect-atomcode.py` | 读取 AtomCode 会话元数据（`~\.atomcode\sessions\*\*.meta` 的 turn_stats 真实 token；按轮次落日期，见下方数据源说明） |
-| `collect-dsh.py` | 读取 DSH 会话事件日志（`~\.dsh\sessions\*\*\session*.jsonl.zstd`；内嵌 Node 脚本解 zstd，**需要 `node` 在 PATH 上**） |
-| `collect-kiro.py` | 读取 kiro-cli 新格式会话（`~\.kiro\sessions\<hash>\cli_*_*\messages.jsonl`）与旧版状态（`~\.kiro\sessions\cli\*.json`）；本地无真实 token，按上下文百分比与字符数估算 |
-| `collect-devin.py` | 读取 Devin CLI 的 `%APPDATA%\devin\cli\sessions.db`（`message_nodes` 的真实 per-request usage；`mode=ro` 打开） |
-| `collect-antigravity.py` | 读取 Antigravity CLI 的会话库（`~\.gemini\antigravity-cli\conversations\*.db` 的真实 per-request usage，`mode=ro` 打开） |
-| `collect-codebuddy-traces.py` | 读取 CodeBuddy traces（`~\.codebuddy\traces` 下 jsonl）generation span 的 chat.completion 真实 usage，按 completion id 去重并剔除辅助调用（标题/输入建议/摘要）；持久化到 `codebuddy-traces-state.json`，源 trace 被清理后仍保留 |
-| `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
-| `usage/core.py` | 公共纯规则与常量：`norm_model`、`app_of` 页签归类、`HIDDEN_SOURCE_KEYS`、异常类型（只依赖标准库，不被反向依赖） |
-| `usage/local_scan.py` | 本机采集编排与本机缓存（调用 `collect.ps1` 和各 Python 采集器、本机去重、非阻塞刷新；只产纯本机数据） |
-| `tests/` | 标准库 `unittest` 单元测试（含 Python / PowerShell / JS 三端 `norm_model` 一致性校验）；运行 `python -m unittest discover -s tests -v` |
-| `cloud_sync.py` | 多电脑云端汇总：本机峰值账本、白名单分片合并、GitHub Contents API 读写与 `setup`/`push`/`pull`/`status` 命令 |
-| `cloud-config.json` | 云同步本机配置（Token、machineId 等，自动生成/手动创建，已 gitignore） |
-| `usage-ledger.json` | 云同步本机聚合账本（按来源/天/模型累计历史峰值，防本地转录清理回退，已 gitignore） |
-| `cloud-remote-cache.json` | 从 GitHub 拉取到的各机器分片缓存（已 gitignore） |
-| `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
-| `start.bat` | 双击启动：先开浏览器再拉起 `server.py`（浏览器地址写死 8765，传别的端口需自己改 URL） |
-| `cache.json` | 最近一次扫描结果缓存（自动生成） |
-| `files-state.json` | 增量扫描状态（自动生成，`version` 变更时整体作废重扫） |
-| `codebuddy-traces-state.json` | CodeBuddy traces 的已见 completion 持久化存储（自动生成，已 gitignore；不随源 trace 删除而丢历史） |
+| `start.bat` | 双击启动：先开浏览器再拉起根目录 `server.py`（地址写死 8765） |
+| `server.py` | 兼容入口薄壳：转发到 `usage.server.main()`（`python server.py [端口]` 用法不变） |
+| `cloud_sync.py` | 兼容入口薄壳：提供 `setup`/`push`/`pull`/`status` 命令与公开函数转发（用法不变） |
+| `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖；支持按来源 / 按模型 / 按电脑维度） |
+| `usage/core.py` | 公共纯规则与常量：`norm_model`、`app_of`、`HIDDEN_SOURCE_KEYS`、异常、原子 JSON 写入（只依赖标准库） |
+| `usage/local_scan.py` | 本机采集编排与本机缓存：调用 `usage/collectors/` 下脚本、本机去重、非阻塞刷新（只产纯本机数据，不依赖云端模块） |
+| `usage/server.py` | HTTP 服务与路由（`/`、`/api/usage`、合并本机与云端数据） |
+| `usage/cli.py` | 云同步命令行实现（`setup`/`push`/`pull`/`status`，被根目录 `cloud_sync.py` 转发） |
+| `usage/collectors/` | 各数据源采集脚本：`collect.ps1`（Qoder / Claude / CodeBuddy / WorkBuddy / Cline / Reasonix）和 `collect-*.py`（cc-switch、SQLite、AtomCode、DSH、Kiro、Devin、Antigravity、CodeBuddy traces）；都可单独 `python usage/collectors/<脚本>` 运行 |
+| `usage/cloud/ledger.py` | 本机账本 max 累计、白名单分片序列化、跨机求和（纯函数，无网络 I/O） |
+| `usage/cloud/github.py` | GitHub Contents / Git Data API 客户端与分片上传下载（只管网络传输） |
+| `usage/cloud/config.py` | 云同步本地配置解析、git 凭证自动复用与本地端口解析 |
+| `usage/cloud/manager.py` | `CloudSyncManager`：后台定时上传/拉取、推送权限探测（瞬时失败自动重试）与 `machines` 分组输出 |
+| `tests/` | 标准库 `unittest` 测试（`python -m unittest discover -s tests -v`）：合并/白名单/防回退、模拟 GitHub API、分层依赖、未定义全局名静态检查、三端 `norm_model` 一致性 |
+
+目录依赖方向保持单向无环：
+
+```
+usage/core.py  ←  usage/local_scan.py  ←  usage/server.py
+     ↑               (纯本机扫描)            ↑
+     └─  usage/cloud/{ledger,github,config,manager}.py  ←  usage/cli.py
+              (云端同步不依赖本地扫描，也不反向 import server)
+```
 
 ## 数据源说明
 
@@ -328,7 +329,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 - **Antigravity CLI**（`~\.gemini\antigravity-cli\conversations\*.db`）：真实 token。`steps.metadata` 是 protobuf，带时间戳和每次请求的 usage
   （input / output / cache read，output 已含思考），输入侧 = `input + cache read`，按 response id 去重，日期切 UTC 日；模型名取自 `gen_metadata`。
   不读桌面版 IDE 的 `~\.gemini\antigravity\*.pb`。
-- **按需隐藏**：`server.py` 顶部的 `HIDDEN_SOURCE_KEYS = {"ccs-opencode"}` 把 OpenCode 标签页从 payload 里
+- **按需隐藏**：`usage/core.py` 里的 `HIDDEN_SOURCE_KEYS = {"ccs-opencode"}` 把 OpenCode 标签页从 payload 里
   过滤掉（数据仍在采集，只是不显示，按模型视图也不会汇总它们）。想恢复某个标签页，删掉对应 key 即可。
 - **Trae 系（Trae / Trae CN / TRAE SOLO CN）：不支持**（2026-10-13 实测，三类存储全扫过）。
   - **会话与用量都在 SQLCipher 加密库**：`%APPDATA%\TRAE SOLO CN\ModularData\ai-agent\database.db`（61 MB，2026-10-10 还在写）、

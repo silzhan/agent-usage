@@ -4,7 +4,7 @@
 #
 # Incremental: per-file stats are cached in files-state.json keyed by path+mtime+size,
 # so a rescan only re-parses new/changed transcripts (usually a few seconds).
-param([switch]$Full)
+param([switch]$Full, [string]$StatePath = '')
 $ErrorActionPreference = 'SilentlyContinue'
 # ensure UTF-8 output when piped/captured (PS 5.1 defaults to OEM codepage)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -19,7 +19,7 @@ $conv = 0.32      # chars -> tokens; no longer used by Qoder, only echoed for co
 $EstA = 0.1194; $EstB = 27976; $EstC = 1150000
 $OutText = 0.489; $OutThink = 0.245; $OutTool = 0.447
 $StateVersion = 11  # bump when estimation logic changes (invalidates old cache)
-$StatePath = Join-Path $PSScriptRoot 'files-state.json'
+if (-not $StatePath) { $StatePath = Join-Path $PSScriptRoot 'files-state.json' }
 
 # Canonical rule lives in usage/core.py norm_model (parity enforced by tests/test_core.py).
 # Changing behaviour here also means bumping $StateVersion (full rescan).

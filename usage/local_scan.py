@@ -13,7 +13,7 @@ import time
 
 from usage import core
 
-COLLECTORS_DIR = core.ROOT_DIR  # step 1: scripts at repo root; step 2: usage/collectors
+COLLECTORS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "collectors")
 COLLECT_PS1 = os.path.join(COLLECTORS_DIR, "collect.ps1")
 CCSWITCH_PY = os.path.join(COLLECTORS_DIR, "collect-ccswitch.py")
 SQLITE_PY = os.path.join(COLLECTORS_DIR, "collect-sqlite.py")
@@ -58,7 +58,7 @@ def load_disk_cache(cache_path=None):
 def _scan():
     """Run collect.ps1 and return parsed JSON."""
     out = subprocess.check_output(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", COLLECT_PS1],
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", COLLECT_PS1, "-StatePath", core.FILES_STATE_PATH],
         stderr=subprocess.STDOUT, timeout=300,
     )
     text = out.decode("utf-8-sig", errors="replace").strip()

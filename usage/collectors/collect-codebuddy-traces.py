@@ -27,14 +27,17 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
+import os as _os, sys as _sys
+_REPO_ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+if _REPO_ROOT not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT)
 from usage.core import norm_model
+from usage import core
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TRACE_DIR = os.path.join(os.path.expanduser("~"), ".codebuddy", "traces")
-STATE_PATH = os.path.join(BASE_DIR, "codebuddy-traces-state.json")
 STATE_VERSION = 1
 
 # Auxiliary LLM calls are not written as assistant usage in session .jsonl; exclude them
@@ -163,7 +166,7 @@ def parse_trace_file(path):
 
 def _load_state():
     try:
-        with open(STATE_PATH, encoding="utf-8") as f:
+        with open(core.CB_TRACES_STATE_PATH, encoding="utf-8") as f:
             st = json.load(f)
         if st.get("version") == STATE_VERSION and isinstance(st.get("completions"), dict):
             return st
@@ -173,10 +176,10 @@ def _load_state():
 
 
 def _save_state(st):
-    tmp = STATE_PATH + ".tmp"
+    tmp = core.CB_TRACES_STATE_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(st, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, STATE_PATH)
+    os.replace(tmp, core.CB_TRACES_STATE_PATH)
 
 
 def main():

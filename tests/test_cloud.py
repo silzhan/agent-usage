@@ -181,5 +181,46 @@ class ManagerCombineTest(unittest.TestCase):
             self.assertNotIn("explicit-tok", f.read())
 
 
+
+class PermProbeRetryTest(unittest.TestCase):
+    def test_transient_failure_is_retried_not_cached_forever(self):
+        import tempfile
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_p = os.path.join(tmp, "cloud-config.json")
+            with open(cfg_p, "w") as f:
+                json.dump({"machineId": "m1", "autoGitCredential": True}, f)
+            with mock.patch("usage.cloud.config._token_from_git_credential", return_value="ambient-tok"):
+                state = {"fail": True, "calls": 0}
+
+                class C:
+                    def get_repo_info(self):
+                        state["calls"] += 1
+                        if state["fail"]:
+                            raise RuntimeError("simulated proxy reset")
+                        return 200, {"permissions": {"push": True}}
+
+                mgr = cs.CloudSyncManager(
+                    config_path=cfg_p,
+                    ledger_path=os.path.join(tmp, "l.json"),
+                    remote_cache_path=os.path.join(tmp, "r.json"),
+                    client_factory=lambda cfg: C(),
+                )
+                self.assertFalse(mgr.enabled())
+                deadline = time.time() + 3
+                while time.time() < deadline and state["calls"] < 1:
+                    time.sleep(0.02)
+                time.sleep(0.05)
+                self.assertIsNone(mgr._perm_token_checked, "transient failure must not be permanently cached")
+                state["fail"] = False
+                mgr._perm_retry_at = 0  # skip 30s backoff for unit test speed
+                mgr.enabled()  # triggers second probe (async thread may finish immediately)
+                deadline = time.time() + 3
+                while time.time() < deadline and not mgr.enabled():
+                    time.sleep(0.02)
+                self.assertTrue(mgr.enabled())
+                self.assertEqual(state["calls"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
