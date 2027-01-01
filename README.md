@@ -29,6 +29,140 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 
 输出 JSON（总量 + 按天分布）。
 
+多台电脑（如家里 + 公司）各自独立运行、想把用量合并到一起看：见下方「多电脑云端合并（GitHub 数据分支）」一节，三步即可开通，不影响 `git pull` 更新代码。
+
+## 多电脑云端合并（GitHub 数据分支）
+
+家里电脑、公司电脑、笔记本各自本地跑本看板时，可以把用量汇总到同一个 GitHub 仓库的独立数据分支 `usage-data`，任意一台电脑的页面都能看到全部电脑加总的数据。2 台、3 台或更多台用法相同，多一台就多配一个 `machineId`。
+
+### 快速上手（三步开通）
+
+**第 0 步：每台电脑先把代码更新到最新**
+
+确保项目目录里有 `cloud_sync.py`：
+
+```bash
+git pull
+```
+
+**第 1 步：生成一个 GitHub Token（多台电脑可共用这一个）**
+
+1. 打开 GitHub → 右上角头像 → `Settings` → 左侧最下方 `Developer settings` → `Personal access tokens` → `Fine-grained tokens` → `Generate new token`。
+2. 按下面填写：
+   - `Token name`：随意，如 `usage-sync`。
+   - `Expiration`：按需选择有效期。
+   - `Repository access`：选 **`Only select repositories`**，在下拉框里勾选 **`silzhan/agent-usage`**（如果你用的是自己的 fork，选对应仓库，并在下一步 `setup` 时加 `--owner <你的用户名>`）。
+   - `Permissions` → 展开 `Repository permissions` → 找到 **`Contents`**，右侧下拉选 **`Read and write`**（其它权限都不用给）。
+3. 点 `Generate token`，复制生成的 `github_pat_...` 字符串（只完整显示这一次，先保存在本地记事本）。
+
+> 安全提醒：Token 是这个仓库的写权限凭证，**只在你自己电脑的终端里输入，不要发到聊天窗口、群聊或提交进仓库**。
+
+**第 2 步：每台电脑在各自的终端里执行一次初始化**
+
+给每台电脑起一个**互不相同**的简单别名（只能包含字母、数字、下划线 `_`、连字符 `-`）：
+
+- **家里电脑**（把 `<你的Token>` 换成上一步复制的字符串）：
+
+  ```bash
+  python cloud_sync.py setup --token <你的Token> --machine-id home
+  ```
+
+- **公司电脑**（`git pull` 拿到代码后执行，别名用 `work`）：
+
+  ```bash
+  python cloud_sync.py setup --token <你的Token> --machine-id work
+  ```
+
+- **第三台电脑**（以此类推，别名用 `laptop`）：
+
+  ```bash
+  python cloud_sync.py setup --token <你的Token> --machine-id laptop
+  ```
+
+执行成功会打印 `已就绪：仓库 silzhan/agent-usage 的数据分支 usage-data 已存在。` 这条命令只做两件事：把 Token 和别名保存到本机 `cloud-config.json`（已 gitignore），并在 GitHub 上自动创建 `usage-data` 分支（已存在则直接跳过）。若 GitHub 拒绝创建空根分支，会自动退化为从默认分支建分支，后续也只往里写 `machines/*.json`，不影响 `main`。
+
+不想把 Token 写进文件？初始化时不传 `--token`（可配合 `--machine-id` 只设别名），改为设置环境变量 `USAGE_CLOUD_TOKEN`（优先级高于配置文件）：
+
+```powershell
+# Windows PowerShell：当前窗口临时生效
+$env:USAGE_CLOUD_TOKEN = "github_pat_..."
+# 永久写入当前用户环境变量（执行后重开终端生效）
+setx USAGE_CLOUD_TOKEN "github_pat_..."
+```
+
+**第 3 步：启动看板并确认合并成功**
+
+每台电脑照常双击 `start.bat`，或运行 `python server.py`。看页面右上角状态栏：
+
+- 显示 **`云端 1 台合计`** → 本机云同步已开启（其它电脑还没上传或还没拉到）。
+- 变成 **`云端 2 台合计`**（或 3 台）→ **跨机合并已生效**，卡片、图表和表格展示的就是各机加总后的结果。
+- **鼠标悬停**在状态栏文字上，可查看「本机标识、参与合并的电脑列表、最近拉取/上传时间」。
+- 点击右上角 **`⟳ 刷新`**：立即强制本机重扫，并在后台马上触发一轮上传和拉取（状态栏短暂显示「同步中…」）。
+- **不开浏览器也会自动同步**：只要 `server.py` 进程开着，后台默认每 5 分钟上传一次本机数据、每 2 分钟拉取一次其它机器的数据。
+
+### 不开看板也想定时上报（例如公司电脑挂机）
+
+用 Windows「任务计划程序」→「创建基本任务」：触发器选「每天」并在属性里设置「每隔 10 分钟重复一次」→ 操作选「启动程序」：
+
+- **程序或脚本**：`python`
+- **添加参数**：`"C:/path/to/agent-usage/cloud_sync.py" push`（把路径换成实际项目目录；Python 在 Windows 下同样支持正斜杠 `/`，不容易写错）
+- **起始于**：`C:/path/to/agent-usage`（与上面同一路径）
+
+`push` 会优先请求本机运行中的 `http://127.0.0.1:8765/api/usage?local=1`（拿到的是**纯本机**数据，不含其它电脑合并值）；本机没启动 `server.py`（连接被拒绝）时自动直接扫描本机后上传。加 `--scan` 可强制不经过本地 `server.py` 独立扫描。若 8765 端口跑着不支持 `?local=1` 的旧版 `server.py` 进程，`push` 会明确报错提醒你重启，而不会误传合并数据。
+
+### 常用命令速查
+
+| 命令 | 作用 |
+|---|---|
+| `python cloud_sync.py setup --token <Token> --machine-id <别名>` | 保存本机 Token / 别名并自动创建 `usage-data` 分支（重复执行可更新 Token 或别名） |
+| `python cloud_sync.py push` | 立即上传一次本机用量到云端自己名下（加 `--scan` 直接本地扫描、不请求 `server.py`） |
+| `python cloud_sync.py pull` | 立即拉取全部机器分片写入本地缓存文件，并逐台打印天数跨度与累计 token 摘要 |
+| `python cloud_sync.py status` | 查看云端是否启用、本机别名、Token 是否已配置（**不打印 Token 明文**）、本地缓存了哪几台机器 |
+
+> 说明：单独在终端跑 `pull` 更新的是磁盘缓存文件 `cloud-remote-cache.json`；正在运行的 `server.py` 会在自己的下一轮自动拉取周期（默认 ≤2 分钟）内刷新内存。想立刻看到最新合并结果，点页面上的「⟳ 刷新」即可。
+
+### 配置文件 `cloud-config.json` 详解
+
+就在项目根目录下（已加入 `.gitignore`，不会被提交）。所有字段都有默认值，最小配置只需 `token` 一项：
+
+```json
+{
+  "token": "github_pat_...",
+  "machineId": "work",
+  "owner": "silzhan",
+  "repo": "agent-usage",
+  "branch": "usage-data",
+  "pushIntervalSec": 300,
+  "pullIntervalSec": 120
+}
+```
+
+- `token`：GitHub PAT。环境变量 `USAGE_CLOUD_TOKEN` 存在时优先用环境变量（此时配置文件里可以不写 `token`）。
+- `machineId`：本机别名，决定云端文件路径 `machines/<machineId>.json`。**每台电脑必须不同**；不写时自动生成随机别名 `pc-xxxxxxxx` 并稳定保存在配置文件中（不用真实电脑名或用户名）。
+- `owner` / `repo` / `branch`：默认 `silzhan` / `agent-usage` / `usage-data`，一般不用改。
+- `pushIntervalSec` / `pullIntervalSec`：自动上传 / 拉取间隔（秒），最小分别限制为 30 / 20 秒。
+- `enabled`：设为 `false` 可临时关闭云同步，回到纯本机模式（保留 Token 和本地账本不删）。
+- **改完配置文件无需重启 `server.py`**：后台会检测配置文件修改时间变化并自动重新加载。
+
+### 它是怎么保证不多算、不少算的（原理与口径）
+
+- **各写各的，读时相加**：每台电脑先在本机完成原有采集与**本机去重**（cc-switch 日汇总覆盖同天 Claude 转录、CodeBuddy traces 只补会话 `.jsonl` 缺失的日期），再按 `(来源 key, UTC 日期, 模型)` 记入本地账本，通过 GitHub Contents API 覆盖上传到自己名下的 `machines/<machineId>.json`。看板拉取各机器分片后按 `(key, day, model)` **求和**。因为每台机器只写自己的文件路径，3 台机器同时上传也不会互相覆盖。
+- **不会把别人的数据重复传上去**：`server.py` 把「纯本机数据」（用于更新账本、写 `cache.json`、响应 `?local=1`）和「跨机合并后的展示数据」分开处理；合并只生成新字典，绝不回写本机缓存。上传脚本对输出做**字段白名单**过滤。
+- **不碰 `main` 分支、不动本地工作区**：上传/拉取全部走 GitHub HTTPS API，不在本地 checkout 数据分支、不产生本地 git 提交。`main` 提交历史不被数据刷屏，各台电脑 `git pull` 拉代码永远不会因数据文件冲突失败。
+- **两重历史保护（旧记录不缩水、不被误清零）**：
+  1. **本机峰值账本**：`usage-ledger.json` 对每项计数只保留历史最大值，从不因本地源文件被删而删掉天数。某台电脑旧 `.jsonl` 过 30 天被清理后，已经记入账本的历史天数继续保留。
+  2. **云端本机旧分片回填**：每次上传前先读取云端已有的 `machines/<本机id>.json` 做一次最大值合并。就算本地 `usage-ledger.json` 被删/损坏、或换了台电脑沿用原 `machineId`，也会从云端恢复历史后再上传，**不会把云端历史覆盖清零**。
+  - 想主动「清零重置」某台机器重新统计：先删掉 GitHub `usage-data` 分支上的 `machines/<该别名>.json`，再删掉本地 `usage-ledger.json` 后执行 `python cloud_sync.py push`（或者直接给这台电脑换一个没用过的 `machineId`）。
+- **跨机相加的前提（重要）**：各机原始会话必须互相独立。不要用网盘/git 把同一批原始会话目录（如 `~/.claude/projects`、`~/.codebuddy/projects`）同步到多台电脑——同一份会话在两台机器各算一次再相加，会重复计数。
+
+### 隐私与公开仓库须知
+
+- 仓库 `silzhan/agent-usage` 是 **public**，`usage-data` 分支上的聚合数据也是**任何人可读**的（但陌生人没有仓库写权限，改不了你的数据）。
+- 上传内容严格限定为：来源 `key`、显示名 `label`、布尔值 `real`、UTC 日期（`YYYY-MM-DD`）、模型名，以及 `requests` / `inTokens` / `outTokens` / `realTokens` / `estTokens` / `costUsd` 数值。
+  **不包含**提示词、代码、文件路径、会话文本、真实电脑主机名或 Windows 用户名。
+- `machineId` 是自定义别名，熟你的人可能看出哪台是哪台——介意的话用默认随机生成的 `pc-xxxxxxxx` 即可。
+- Token 只存在于本机 `cloud-config.json`（或本机环境变量中），绝不会被写进上传的分片 JSON。
+
 ## 估算口径
 
 - **有真实 usage 就用真值**：一次响应会被拆成多条 assistant 行（thinking / text / tool_use，共用 `message.id`），
@@ -114,6 +248,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File collect.ps1
 | `collect-antigravity.py` | 读取 Antigravity CLI 的会话库（`~\.gemini\antigravity-cli\conversations\*.db` 的真实 per-request usage，`mode=ro` 打开） |
 | `collect-codebuddy-traces.py` | 读取 CodeBuddy traces（`~\.codebuddy\traces` 下 jsonl）generation span 的 chat.completion 真实 usage，按 completion id 去重并剔除辅助调用（标题/输入建议/摘要）；持久化到 `codebuddy-traces-state.json`，源 trace 被清理后仍保留 |
 | `server.py` | 本地 Web 服务（仅 Python 标准库），合并上述七个采集源、去重，并按 `HIDDEN_SOURCE_KEYS` 隐藏已关闭的来源 |
+| `cloud_sync.py` | 多电脑云端汇总：本机峰值账本、白名单分片合并、GitHub Contents API 读写与 `setup`/`push`/`pull`/`status` 命令 |
+| `cloud-config.json` | 云同步本机配置（Token、machineId 等，自动生成/手动创建，已 gitignore） |
+| `usage-ledger.json` | 云同步本机聚合账本（按来源/天/模型累计历史峰值，防本地转录清理回退，已 gitignore） |
+| `cloud-remote-cache.json` | 从 GitHub 拉取到的各机器分片缓存（已 gitignore） |
 | `index.html` | 看板页面（原生 SVG 图表，无 CDN 依赖） |
 | `start.bat` | 双击启动：先开浏览器再拉起 `server.py`（浏览器地址写死 8765，传别的端口需自己改 URL） |
 | `cache.json` | 最近一次扫描结果缓存（自动生成） |

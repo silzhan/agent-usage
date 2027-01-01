@@ -272,6 +272,16 @@ async function load(force) {
     st.textContent = d.scanning ? '后台重扫中，显示缓存结果' : '更新于 ' + (d.generatedAt||'');
     // a collector that crashed returns no roots at all -- say so instead of showing fewer tabs
     if ((d.collectorErrors||[]).length) st.textContent += '  ⚠ 采集失败: ' + d.collectorErrors.join('; ');
+    st.title = '';
+    if (d.cloud && d.cloud.enabled) {
+      st.textContent += ' · 云端 ' + (d.cloud.machines || []).length + ' 台合计';
+      if (d.cloud.pushing || d.cloud.pulling) st.textContent += '（同步中…）';
+      if ((d.cloud.errors || []).length) st.textContent += '  ⚠ 云同步: ' + d.cloud.errors[0];
+      st.title = '本机标识: ' + (d.cloud.machineId || '')
+        + '；参与合并: ' + (d.cloud.machines || []).join(', ')
+        + (d.cloud.lastPullAt ? '；最近拉取云端: ' + d.cloud.lastPullAt : '')
+        + (d.cloud.lastPushAt ? '；最近上传本机: ' + d.cloud.lastPushAt : '');
+    }
   } catch (e) { st.textContent = '加载失败: ' + e; }
 }
 
@@ -667,6 +677,11 @@ function render(){
       + '只有更早真正选 Auto 档位的记录仍显示 Auto。',
     '缺失或 <synthetic> 归入 unknown（固定灰色）；所有模型逐一列出（按输入 token 降序），不再合并成「其他」。',
     '成本仅 cc-switch 覆盖的模型有真实 USD，其它来源不估价。',
+  );
+  if (DATA && DATA.cloud && DATA.cloud.enabled) fnItems.push(
+    '多电脑云端汇总：本机标识 ' + (DATA.cloud.machineId || '') + '，当前合计 ' + (DATA.cloud.machines || []).join('、')
+      + ' 各自独立的数据（每台机器先在本机完成 cc-switch / traces 去重，再按来源和 UTC 日跨机相加；每台电脑的 machineId 必须不同）。'
+      + '各机账本按历史峰值累积，某台电脑的旧转录被清理后，已记录的天数不会回退。'
   );
   document.getElementById('footnote').innerHTML =
     '<ul>' + fnItems.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>';

@@ -10,7 +10,7 @@ Usage:
 
 Endpoints:
     GET /               -> dashboard page
-    GET /api/usage      -> JSON stats (cached; add ?refresh=1 to force rescan)
+    GET /api/usage      -> JSON stats (cached; ?refresh=1 force rescan; ?local=1 local machine only)
 """
 import json
 import os
@@ -19,6 +19,8 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cloud_sync
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 COLLECT_PS1 = os.path.join(BASE_DIR, "collect.ps1")
@@ -48,6 +50,16 @@ MODEL_ALIAS_FIXUPS = {"glm5.3-flash": "GLM-5.3-Flash"}
 
 _lock = threading.Lock()
 _cache = {"data": None, "ts": 0.0, "scanning": False}
+_cloud_mgr = None
+_cloud_mgr_lock = threading.Lock()
+
+
+def _get_cloud_mgr():
+    global _cloud_mgr
+    with _cloud_mgr_lock:
+        if _cloud_mgr is None:
+            _cloud_mgr = cloud_sync.CloudSyncManager()
+        return _cloud_mgr
 
 
 def _scan():
@@ -132,7 +144,8 @@ def _merge_codebuddy_traces(roots, cbtr):
         cb["traceBackfilledDays"] = [d["day"] for d in add]
 
 
-def get_usage(force=False):
+def get_local_usage(force=False):
+    """Scan and merge LOCAL sources only; _cache and cache.json stay strictly local-only."""
     now = time.time()
     with _lock:
         if not force and _cache["data"] and now - _cache["ts"] < CACHE_TTL:
@@ -192,6 +205,17 @@ def get_usage(force=False):
     return _cache["data"], False
 
 
+def get_usage(force=False):
+    """Local scan plus other machines' cloud shards when cloud-config.json enables sync."""
+    local, scanning = get_local_usage(force=force)
+    if local is None:
+        return None, scanning
+    mgr = _get_cloud_mgr()
+    if not mgr.enabled():
+        return local, scanning
+    return mgr.combine(local, force=force, hidden_keys=HIDDEN_SOURCE_KEYS), scanning
+
+
 def _load_disk_cache():
     try:
         with open(CACHE_PATH, encoding="utf-8-sig") as f:
@@ -224,11 +248,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(e)}))
         elif path == "/api/usage":
             force = "refresh=1" in query
-            data, scanning = get_usage(force=force)
+            local_only = "local=1" in query
+            data, scanning = get_local_usage(force=force) if local_only else get_usage(force=force)
             if data is None:
                 self._send(202, json.dumps({"scanning": True, "message": "first scan running"}))
                 return
             payload = dict(data)
+            if local_only:
+                payload["localOnly"] = True
             payload["stale"] = force and scanning or (time.time() - _cache["ts"] > CACHE_TTL)
             payload["scanning"] = scanning
             self._send(200, json.dumps(payload, ensure_ascii=False))
@@ -239,11 +266,23 @@ class Handler(BaseHTTPRequestHandler):
         pass  # silence access log
 
 
+def _cloud_bg_loop():
+    # Keeps syncing even when no browser tab is open; never triggers scans when cloud is disabled.
+    while True:
+        time.sleep(15)
+        try:
+            if _get_cloud_mgr().enabled():
+                get_usage(force=False)
+        except Exception:
+            pass
+
+
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     _load_disk_cache()
     # kick off a background scan on startup so first page load is fast
     threading.Thread(target=get_usage, daemon=True).start()
+    threading.Thread(target=_cloud_bg_loop, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print("Qoder usage dashboard: http://127.0.0.1:%d" % port)
     try:
