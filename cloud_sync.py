@@ -163,6 +163,7 @@ def resolve_config(config_path=CONFIG_PATH):
     if not BRANCH_RE.match(branch) or ".." in branch or branch.endswith("/"):
         err = err or "cloud-config.json 里的 branch 格式不正确"
 
+    mlabel = "".join(ch for ch in str(raw.get("machineLabel") or "") if ord(ch) >= 32).strip()[:24]
     push_iv = max(30, _safe_int(raw.get("pushIntervalSec"), 300))
     pull_iv = max(20, _safe_int(raw.get("pullIntervalSec"), 120))
     enabled = bool(token) and raw.get("enabled", True) is not False and not err
@@ -170,6 +171,7 @@ def resolve_config(config_path=CONFIG_PATH):
         "enabled": enabled,
         "token": token,
         "tokenSource": token_source,
+        "machineLabel": mlabel,
         "owner": owner,
         "repo": repo,
         "branch": branch,
@@ -297,7 +299,7 @@ def _clean_day_entry(d):
     return out
 
 
-def ledger_to_shard(ledger, machine_id, updated_at=None):
+def ledger_to_shard(ledger, machine_id, updated_at=None, machine_label=None):
     """Build an upload-safe shard using a strict field whitelist (no extra keys survive)."""
     if not MACHINE_RE.match(machine_id or ""):
         raise CloudError("非法 machineId: %r" % (machine_id,))
@@ -316,12 +318,16 @@ def ledger_to_shard(ledger, machine_id, updated_at=None):
             "real": bool(src.get("real")),
             "days": clean_days,
         }
-    return {
+    out = {
         "version": SHARD_VERSION,
         "machineId": machine_id,
         "updatedAt": updated_at or _now_str(),
         "sources": sources,
     }
+    ml = "".join(ch for ch in str(machine_label or "") if ord(ch) >= 32).strip()[:24]
+    if ml:
+        out["machineLabel"] = ml
+    return out
 
 
 def merge_shards(shards, hidden_keys=()):
@@ -777,7 +783,8 @@ class CloudSyncManager:
                         _atomic_write_json(self.ledger_path, self._ledger)
                     except OSError:
                         pass
-                shard_snapshot = ledger_to_shard(self._ledger, cfg["machineId"])
+                shard_snapshot = ledger_to_shard(self._ledger, cfg["machineId"],
+                                                 machine_label=cfg.get("machineLabel"))
             _, _, _ = push_shard(client, cfg["branch"], cfg["machineId"], shard_snapshot)
             with self._lock:
                 self._last_push_at = _now_str()
@@ -823,7 +830,8 @@ class CloudSyncManager:
         with self._lock:
             self._load_state_locked()
             changed = update_ledger(self._ledger, local_data.get("roots") or [], hidden_keys)
-            local_shard = ledger_to_shard(self._ledger, cfg["machineId"])
+            local_shard = ledger_to_shard(self._ledger, cfg["machineId"],
+                                          machine_label=cfg.get("machineLabel"))
             if changed or force:
                 try:
                     _atomic_write_json(self.ledger_path, self._ledger)
@@ -867,9 +875,32 @@ class CloudSyncManager:
                 "errors": errors,
             }
 
+        # Per-machine breakdown so the UI's "按电脑" view can attribute usage to each PC.
+        machines_info = [{
+            "machineId": cfg["machineId"],
+            "label": cfg.get("machineLabel") or cfg["machineId"],
+            "self": True,
+            "updatedAt": local_shard.get("updatedAt") or "",
+            "roots": merge_shards([local_shard], hidden_keys),
+        }]
+        for mid in sorted(self._remote.keys()):
+            if mid == cfg["machineId"]:
+                continue
+            s = self._remote[mid]
+            ml = s.get("machineLabel")
+            machines_info.append({
+                "machineId": mid,
+                "label": ml if isinstance(ml, str) and ml else mid,
+                "self": False,
+                "updatedAt": s.get("updatedAt") or "",
+                "roots": merge_shards([s], hidden_keys),
+            })
+        machines_info[1:] = sorted(machines_info[1:], key=lambda m: (m["label"], m["machineId"]))
+
         payload = dict(local_data)
         payload["roots"] = merged_roots
         payload["cloud"] = status
+        payload["machines"] = machines_info
         for t in threads:
             t.start()
         return payload
@@ -980,7 +1011,7 @@ def _cmd_push(args):
         if old_self:
             update_ledger(ledger, merge_shards([old_self], hidden_keys=hk), hidden_keys=hk)
         _atomic_write_json(LEDGER_PATH, ledger)
-        shard = ledger_to_shard(ledger, cfg["machineId"])
+        shard = ledger_to_shard(ledger, cfg["machineId"], machine_label=cfg.get("machineLabel"))
         size, csha, path = push_shard(client, cfg["branch"], cfg["machineId"], shard)
         print("已上传 %s（%.1f KB，commit %s），包含 %d 个来源。"
               % (path, size / 1024.0, (csha or "")[:8], len(shard["sources"])))

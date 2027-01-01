@@ -159,6 +159,7 @@
   <span class="gran" id="dim">
     <button data-d="src" class="active">按来源</button>
     <button data-d="model">按模型</button>
+    <button data-d="machine" id="dimMachineBtn" style="display:none">按电脑</button>
   </span>
   <button class="rangebtn" id="rangeBtn">📅 <span id="rangeLabel">…</span></button>
   <span id="status"></span>
@@ -267,6 +268,13 @@ async function load(force) {
     const d = await res.json();
     if (res.status === 202) { setTimeout(()=>load(false), 3000); return; }
     DATA = d;
+    const cloudOn = !!(d.cloud && d.cloud.enabled);
+    const mb = document.getElementById('dimMachineBtn');
+    if (mb) mb.style.display = cloudOn ? '' : 'none';
+    if (!cloudOn && DIM === 'machine') {
+      DIM = 'src';
+      document.querySelectorAll('#dim button').forEach(b => b.classList.toggle('active', b.dataset.d === 'src'));
+    }
     buildTabs();
     render();
     st.textContent = d.scanning ? '后台重扫中，显示缓存结果' : '更新于 ' + (d.generatedAt||'');
@@ -371,6 +379,44 @@ function buildModelRoots(src, rng){
   }));
 }
 
+// One pseudo-root per machine so cards / charts / table show which PC collected the usage.
+// Honors the current tool-family tab APP (e.g. CodeBuddy -> per-machine CodeBuddy usage).
+function buildMachineRoots(machines, appFilter){
+  const r2 = v => Math.round(v*100)/100;
+  const out = [];
+  (machines || []).forEach(m => {
+    if (!m || !m.machineId) return;
+    const allRoots = Array.isArray(m.roots) ? m.roots : [];
+    const src = appFilter === 'all' ? allRoots : allRoots.filter(r => appOf(r) === appFilter);
+    const acc = {days:{}, reals:{}, cost:0, costSeen:false};
+    src.forEach(r => (r.days||[]).forEach(d => {
+      const t = acc.days[d.day] || (acc.days[d.day] = {req:0, in:0, out:0, realT:0, estT:0, cost:0, costSeen:false});
+      t.req += d.requests||0; t.in += d.inTokens||0; t.out += d.outTokens||0;
+      t.realT += d.realTokens||0; t.estT += d.estTokens||0;
+      if (typeof d.costUsd === 'number') { t.cost += d.costUsd; t.costSeen = true; acc.cost += d.costUsd; acc.costSeen = true; }
+      if (r.real === true || (d.realTokens||0) > 0) acc.reals.real = true;
+      if (r.real !== true && (d.estTokens||0) > 0) acc.reals.est = true;
+    }));
+    const dayKeys = Object.keys(acc.days).sort();
+    if (!dayKeys.length) return;
+    out.push({
+      key: 'mc:' + m.machineId,
+      label: (m.label || m.machineId) + (m.self ? '（本机）' : ''),
+      kind: acc.reals.real && acc.reals.est ? '混合' : (acc.reals.real ? '真实值' : '估算'),
+      real: !!acc.reals.real && !acc.reals.est,
+      sessions: null,
+      costUsd: acc.costSeen ? r2(acc.cost) : null,
+      days: dayKeys.map(day => {
+        const s = acc.days[day];
+        const o = {day, requests:s.req, inTokens:s.in, outTokens:s.out, realTokens:s.realT, estTokens:s.estT};
+        if (s.costSeen) o.costUsd = r2(s.cost);
+        return o;
+      })
+    });
+  });
+  return out;
+}
+
 // Source view: keep one bar per source, but segment each bar by model. Cards/table/legend
 // stay source-level; only the chart gains the tool -> model breakdown.
 function shadeColor(hex, t){
@@ -456,9 +502,14 @@ let _vrKey = '', _vr = null;
 function rootsFiltered(){
   const rs = roots();
   const src = APP === 'all' ? rs : rs.filter(r => appOf(r) === APP);
+  if (DIM === 'machine' && DATA && DATA.cloud && DATA.cloud.enabled) {
+    const k = 'machine|' + APP + '|' + (DATA && DATA.generatedAt);
+    if (_vrKey !== k) { _vr = buildMachineRoots(DATA.machines || [], APP); _vrKey = k; }
+    return _vr;
+  }
   if (DIM !== 'model') return src;
   const rng = effRange() || ['-','-'];
-  const k = APP + '|' + rng[0] + '|' + rng[1] + '|' + (DATA && DATA.generatedAt);
+  const k = 'model|' + APP + '|' + rng[0] + '|' + rng[1] + '|' + (DATA && DATA.generatedAt);
   if (_vrKey !== k) { _vr = buildModelRoots(src, rng); _vrKey = k; }
   return _vr;
 }
@@ -554,14 +605,16 @@ function render(){
     if ((r.realTokens || 0) > 0) return (r.estTokens || 0) > 0 ? '混合' : '真实值';
     return '估算';
   };
-  if (DIM === 'model' && !rs.length) {
+  if ((DIM === 'model' || DIM === 'machine') && !rs.length) {
     // Two different empties: the cache predates byModel (a rescan fixes it), versus the
     // range/tab simply having no model-tagged rows (a rescan would fix nothing).
     const hasAny = roots().some(r => (r.days||[]).some(d => d.byModel && typeof d.byModel === 'object'));
-    const why = hasAny
-      ? '当前时间区间和标签页内没有带模型标记的用量记录，放宽日期范围或切到「全部」试试。'
-      : '当前缓存里没有模型维度数据，点右上角「⟳ 刷新」重新扫描。';
-    document.getElementById('cards').innerHTML = '<div class="card"><div class="k">按模型暂不可用</div>' +
+    const why = DIM === 'machine'
+      ? '当前标签页下各台电脑都没有用量记录，点上方「全部」标签页或放宽日期范围试试。'
+      : (hasAny
+        ? '当前时间区间和标签页内没有带模型标记的用量记录，放宽日期范围或切到「全部」试试。'
+        : '当前缓存里没有模型维度数据，点右上角「⟳ 刷新」重新扫描。');
+    document.getElementById('cards').innerHTML = '<div class="card"><div class="k">' + (DIM === 'machine' ? '按电脑暂无数据' : '按模型暂不可用') + '</div>' +
       '<div class="s">' + why + '</div></div>';
     document.getElementById('legend').innerHTML = '';
     document.getElementById('chart').innerHTML = '';
@@ -682,6 +735,10 @@ function render(){
     '多电脑云端汇总：本机标识 ' + (DATA.cloud.machineId || '') + '，当前合计 ' + (DATA.cloud.machines || []).join('、')
       + ' 各自独立的数据（每台机器先在本机完成 cc-switch / traces 去重，再按来源和 UTC 日跨机相加；每台电脑的 machineId 必须不同）。'
       + '各机账本按历史峰值累积，某台电脑的旧转录被清理后，已记录的天数不会回退。'
+      + '想看是哪台电脑贡献的，点右上角「按电脑」即可按台拆分（也可在对应电脑 cloud-config.json 里设 machineLabel 显示中文名）。'
+  );
+  if (DIM === 'machine') fnItems.push(
+    '按电脑：每个系列 / 每张卡片代表一台电脑采集的用量（各自完成本机去重后汇总，不含跨机重复）；（本机）是当前打开页面的这台电脑。切换上方工具标签页可单独对比某工具在各电脑上的用量。'
   );
   document.getElementById('footnote').innerHTML =
     '<ul>' + fnItems.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>';

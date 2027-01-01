@@ -63,7 +63,8 @@ git pull
 - 看页面右上角状态栏：出现 **`云端 1 台合计`** 说明本机已加入云端同步；多台都跑起来后会变成 **`云端 2 台合计`**（或更多）。
 - 鼠标悬停状态栏文字，可查看本机别名、参与合并的机器列表、最近上传/拉取时间。
 - 想知道当前这台电脑对应哪个别名：在这台电脑的项目目录运行 `python cloud_sync.py status`，看「本机 machineId」一行。
-- 想给机器改成好记的别名（例如 `work`）：在这台电脑终端执行 `python cloud_sync.py setup --machine-id work`（不用传 `--token`，会继续复用 git 凭证且不落盘 Token）。若之前已经用过自动别名上传过，可顺手到 GitHub 的 `usage-data` 分支删掉旧的 `machines/pc-xxxxxxxx.json`，避免旧别名残留被算成一台额外机器。
+- **界面直接看每台机器采集了多少**：开启云同步后，右上角维度按钮会多出 **`按电脑`**（在「按来源 / 按模型」旁边）。点它后，卡片、堆叠图、每日表格每一列都对应一台电脑，本机那台带「（本机）」标记并排第一；点上方工具页签（如 `CodeBuddy`）还能单独看该工具在各台电脑上的分布。
+- 想给机器显示中文名 / 好记的名字（如「公司电脑」「家里电脑」）：在这台电脑的 `cloud-config.json` 里加一行 `"machineLabel": "公司电脑"` 保存即可（免重启 `server.py`，下一轮刷新自动生效）。**它只改显示名，不改云端文件名**，不会产生多余的旧别名分片。
 
 #### 方式二（手动 Token）：用 SSH key 拉代码、或想单独指定 Token / 别名的机器
 
@@ -136,6 +137,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 {
   "token": "github_pat_...",
   "machineId": "work",
+  "machineLabel": "公司电脑",
   "owner": "silzhan",
   "repo": "agent-usage",
   "branch": "usage-data",
@@ -146,6 +148,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 
 - `token`：GitHub PAT（可选）。优先级：环境变量 `USAGE_CLOUD_TOKEN` > 配置文件 `token` > 自动复用本机 git 凭证。
 - `autoGitCredential`：默认 `true`，允许在没有显式 Token 时复用本机 git 凭证（并先验证推送权限）。设为 `false` 可关闭该复用。
+- `machineLabel`：界面「按电脑」视图和图例里显示的机器名（可选，如 `"公司电脑"`，最长 24 字符；不设时显示 `machineId`）。修改后云端分片文件仍是原来的 `machineId`，安全无副作用。
 - `machineId`：本机别名，决定云端文件路径 `machines/<machineId>.json`。**每台电脑必须不同**；不写时自动生成随机别名 `pc-xxxxxxxx` 并稳定保存在配置文件中（不用真实电脑名或用户名）。
 - `owner` / `repo` / `branch`：默认 `silzhan` / `agent-usage` / `usage-data`，一般不用改。
 - `pushIntervalSec` / `pullIntervalSec`：自动上传 / 拉取间隔（秒），最小分别限制为 30 / 20 秒。
@@ -166,7 +169,7 @@ setx USAGE_CLOUD_TOKEN "github_pat_..."            # 永久生效（执行后重
 ### 隐私与公开仓库须知
 
 - 仓库 `silzhan/agent-usage` 是 **public**，`usage-data` 分支上的聚合数据也是**任何人可读**的（但陌生人没有仓库写权限，改不了你的数据）。
-- 上传内容严格限定为：来源 `key`、显示名 `label`、布尔值 `real`、UTC 日期（`YYYY-MM-DD`）、模型名，以及 `requests` / `inTokens` / `outTokens` / `realTokens` / `estTokens` / `costUsd` 数值。
+- 上传内容严格限定为：来源 `key`、显示名 `label`、本机显示名 `machineLabel`（仅在你设置了它时）、布尔值 `real`、UTC 日期（`YYYY-MM-DD`）、模型名，以及 `requests` / `inTokens` / `outTokens` / `realTokens` / `estTokens` / `costUsd` 数值。
   **不包含**提示词、代码、文件路径、会话文本、真实电脑主机名或 Windows 用户名。
 - `machineId` 是自定义别名，熟你的人可能看出哪台是哪台——介意的话用默认随机生成的 `pc-xxxxxxxx` 即可。
 - Token 只存在于本机 `cloud-config.json`（或本机环境变量中），绝不会被写进上传的分片 JSON。
