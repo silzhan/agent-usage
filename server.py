@@ -145,64 +145,82 @@ def _merge_codebuddy_traces(roots, cbtr):
 
 
 def get_local_usage(force=False):
-    """Scan and merge LOCAL sources only; _cache and cache.json stay strictly local-only."""
+    """Local-only usage; serves cached data immediately and refreshes in background.
+
+    Blocking scan happens only when there is no cached data at all (cold start), so
+    manual refresh (?refresh=1) never leaves the page stuck on "加载中…" for seconds.
+    """
     now = time.time()
     with _lock:
         if not force and _cache["data"] and now - _cache["ts"] < CACHE_TTL:
             return _cache["data"], False
-        scanning = _cache["scanning"]
-    if scanning:
-        return _cache["data"], True
-    with _lock:
+        if _cache["scanning"]:
+            return _cache["data"], True
         _cache["scanning"] = True
+        has_data = _cache["data"] is not None
+    if has_data:
+        threading.Thread(target=_refresh_local_cache, daemon=True).start()
+        return _cache["data"], True
+    _refresh_local_cache()
+    return _cache["data"], False
+
+
+def _refresh_local_cache():
     try:
-        data = _scan()                        # transcript-based (qoder + claude)
-        ccs, ccs_err = _run_collector(CCSWITCH_PY)   # cc-switch rollups (real usage)
-        sdb, sdb_err = _run_collector(SQLITE_PY)     # ZCode / Qoder desktop SQLite
-        acs, acs_err = _run_collector(ATOMCODE_PY)   # AtomCode session metadata
-        dsh, dsh_err = _run_collector(DSH_PY)        # DSH zstd transcripts (via node)
-        kiro, kiro_err = _run_collector(KIRO_PY)     # kiro-cli session state (estimated tokens)
-        devin, devin_err = _run_collector(DEVIN_PY)  # Devin CLI sessions.db (real usage)
-        agy, agy_err = _run_collector(ANTIGRAVITY_PY)  # Antigravity CLI (real usage)
-        cbtr, cbtr_err = _run_collector(CODEBUDDY_TRACES_PY)  # CodeBuddy traces history (real usage)
-        errors = [e for e in (ccs_err, sdb_err, acs_err, dsh_err, kiro_err, devin_err, agy_err, cbtr_err) if e]
-        roots = list(data.get("roots") or [])
-        # dedup: drop transcript days already covered by cc-switch claude rollups
-        ccs_claude_days = set()
-        for r in ccs.get("roots") or []:
-            if r.get("key") == "ccs-claude":
-                ccs_claude_days = {d["day"] for d in r.get("days") or []}
-        for r in roots:
-            if r.get("key") == "cc":
-                r["days"] = [d for d in (r.get("days") or []) if d["day"] not in ccs_claude_days]
-                r["inTokens"] = sum(d["inTokens"] for d in r["days"])
-                r["outTokens"] = sum(d["outTokens"] for d in r["days"])
-                r["requests"] = sum(d["requests"] for d in r["days"])
-        _merge_codebuddy_traces(roots, cbtr)
-        roots += list(ccs.get("roots") or [])
-        roots += list(sdb.get("roots") or [])
-        roots += list(acs.get("roots") or [])
-        roots += list(dsh.get("roots") or [])
-        roots += list(kiro.get("roots") or [])
-        roots += list(devin.get("roots") or [])
-        roots += list(agy.get("roots") or [])
-        roots = [r for r in roots if r.get("key") not in HIDDEN_SOURCE_KEYS]
-        data["roots"] = roots
-        data["modelNames"] = _model_names()
-        data["collectorErrors"] = errors
-        data["generatedAt"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        with _lock:
-            _cache["data"] = data
-            _cache["ts"] = time.time()
-        try:
-            with open(CACHE_PATH, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-        except OSError:
-            pass
+        _run_local_scan()
+    except Exception:
+        pass
     finally:
         with _lock:
             _cache["scanning"] = False
-    return _cache["data"], False
+
+
+def _run_local_scan():
+    """Scan and merge LOCAL sources only; _cache and cache.json stay strictly local-only."""
+
+    data = _scan()                        # transcript-based (qoder + claude)
+    ccs, ccs_err = _run_collector(CCSWITCH_PY)   # cc-switch rollups (real usage)
+    sdb, sdb_err = _run_collector(SQLITE_PY)     # ZCode / Qoder desktop SQLite
+    acs, acs_err = _run_collector(ATOMCODE_PY)   # AtomCode session metadata
+    dsh, dsh_err = _run_collector(DSH_PY)        # DSH zstd transcripts (via node)
+    kiro, kiro_err = _run_collector(KIRO_PY)     # kiro-cli session state (estimated tokens)
+    devin, devin_err = _run_collector(DEVIN_PY)  # Devin CLI sessions.db (real usage)
+    agy, agy_err = _run_collector(ANTIGRAVITY_PY)  # Antigravity CLI (real usage)
+    cbtr, cbtr_err = _run_collector(CODEBUDDY_TRACES_PY)  # CodeBuddy traces history (real usage)
+    errors = [e for e in (ccs_err, sdb_err, acs_err, dsh_err, kiro_err, devin_err, agy_err, cbtr_err) if e]
+    roots = list(data.get("roots") or [])
+    # dedup: drop transcript days already covered by cc-switch claude rollups
+    ccs_claude_days = set()
+    for r in ccs.get("roots") or []:
+        if r.get("key") == "ccs-claude":
+            ccs_claude_days = {d["day"] for d in r.get("days") or []}
+    for r in roots:
+        if r.get("key") == "cc":
+            r["days"] = [d for d in (r.get("days") or []) if d["day"] not in ccs_claude_days]
+            r["inTokens"] = sum(d["inTokens"] for d in r["days"])
+            r["outTokens"] = sum(d["outTokens"] for d in r["days"])
+            r["requests"] = sum(d["requests"] for d in r["days"])
+    _merge_codebuddy_traces(roots, cbtr)
+    roots += list(ccs.get("roots") or [])
+    roots += list(sdb.get("roots") or [])
+    roots += list(acs.get("roots") or [])
+    roots += list(dsh.get("roots") or [])
+    roots += list(kiro.get("roots") or [])
+    roots += list(devin.get("roots") or [])
+    roots += list(agy.get("roots") or [])
+    roots = [r for r in roots if r.get("key") not in HIDDEN_SOURCE_KEYS]
+    data["roots"] = roots
+    data["modelNames"] = _model_names()
+    data["collectorErrors"] = errors
+    data["generatedAt"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    with _lock:
+        _cache["data"] = data
+        _cache["ts"] = time.time()
+    try:
+        with open(CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except OSError:
+        pass
 
 
 def get_usage(force=False):

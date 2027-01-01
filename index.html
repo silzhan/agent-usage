@@ -259,10 +259,13 @@ let FROM = '';          // '' = default (last 30 days of data)
 let TO   = '';
 let AUTO = 30000;       // auto refresh ms; 0 = off
 let autoTimer = null;
+let _scanPollTimer = null;
+let _scanPollCount = 0;
 
 async function load(force) {
   const st = document.getElementById('status');
-  st.textContent = '加载中…';
+  if (_scanPollTimer) { clearTimeout(_scanPollTimer); _scanPollTimer = null; }
+  if (!st.textContent || force) st.textContent = '刷新中…';
   try {
     const res = await fetch('/api/usage' + (force ? '?refresh=1' : ''));
     const d = await res.json();
@@ -277,7 +280,17 @@ async function load(force) {
     }
     buildTabs();
     render();
-    st.textContent = d.scanning ? '后台重扫中，显示缓存结果' : '更新于 ' + (d.generatedAt||'');
+    st.textContent = d.scanning
+      ? '后台刷新中（先显示 ' + ((d.generatedAt||'').slice(11) || '缓存') + ' 的结果）'
+      : '更新于 ' + (d.generatedAt||'');
+    if (d.scanning) {
+      if (_scanPollCount < 90) {   // 2s 轮询直至后台扫描完成（最多 3 分钟兜底）
+        _scanPollCount++;
+        _scanPollTimer = setTimeout(() => load(false), 2000);
+      }
+    } else {
+      _scanPollCount = 0;
+    }
     // a collector that crashed returns no roots at all -- say so instead of showing fewer tabs
     if ((d.collectorErrors||[]).length) st.textContent += '  ⚠ 采集失败: ' + d.collectorErrors.join('; ');
     st.title = '';
